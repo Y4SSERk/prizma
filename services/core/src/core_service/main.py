@@ -5,7 +5,7 @@ from fastapi import FastAPI
 
 from core_service.config import CoreSettings, get_settings
 from core_service.db import make_engine, make_sessionmaker
-from core_service.routers import auth, ops, users
+from core_service.routers import admin, api_keys, auth, ops, users
 from core_service.security import SigningKeys, TokenIssuer
 from prizma_common.auth import JWTVerifier, StaticKeyProvider
 from prizma_common.logging import configure_logging
@@ -44,6 +44,6 @@ def create_app(settings: CoreSettings | None = None) -> FastAPI:
     )
     init_auth_state(app, settings)
     instrument_app(app, settings.service_name)
-    for router in (ops.router, auth.router, users.router):
+    for router in (ops.router, auth.router, users.router, admin.router, api_keys.router):
         app.include_router(router)
     return app
