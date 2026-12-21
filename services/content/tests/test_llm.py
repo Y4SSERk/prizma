@@ -22,9 +22,26 @@ def _completion(content, finish="stop"):
     }
 
 
-def _client(handler, primary_key="secret-key"):
+class FakeTime:
+    def __init__(self):
+        self.now = 1000.0
+        self.slept: list[float] = []
+
+    def clock(self) -> float:
+        return self.now
+
+    async def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+def _client(handler, primary_key="secret-key", fake=None, endpoints=None):
+    fake = fake or FakeTime()
     return LLMClient(
-        _endpoints(primary_key), httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        endpoints or _endpoints(primary_key),
+        httpx.AsyncClient(transport=httpx.MockTransport(handler)),
+        clock=fake.clock,
+        sleep=fake.sleep,
     )
 
 
@@ -52,13 +69,9 @@ async def test_primary_used_with_schema_and_auth():
     assert body["temperature"] == 0
 
 
-async def test_short_rate_limit_is_retried_on_same_endpoint(monkeypatch):
+async def test_short_rate_limit_is_retried_on_same_endpoint():
     calls = []
-
-    async def no_sleep(_):
-        return None
-
-    monkeypatch.setattr("content_service.pipeline.llm.asyncio.sleep", no_sleep)
+    fake = FakeTime()
 
     def handler(request):
         calls.append(request.url.host)
@@ -66,9 +79,10 @@ async def test_short_rate_limit_is_retried_on_same_endpoint(monkeypatch):
             return httpx.Response(429, headers={"retry-after": "2"})
         return httpx.Response(200, json=_completion('{"ok": true}'))
 
-    _, call = await _ask(_client(handler))
+    _, call = await _ask(_client(handler, fake=fake))
     assert calls == ["groq.test", "groq.test"]
     assert call.endpoint == "primary"
+    assert fake.slept == [2.0]
 
 
 @pytest.mark.parametrize(
@@ -124,3 +138,93 @@ async def test_only_restricts_endpoints():
 
     _, call = await _ask(_client(handler), only={"fallback"})
     assert call.endpoint == "fallback"
+
+
+def _limited(remaining_tokens: str, reset: str) -> dict[str, str]:
+    return {
+        "x-ratelimit-remaining-tokens": remaining_tokens,
+        "x-ratelimit-reset-tokens": reset,
+        "x-ratelimit-remaining-requests": "99",
+        "x-ratelimit-reset-requests": "1m",
+    }
+
+
+async def test_waits_for_token_window_before_calling():
+    fake = FakeTime()
+    responses = iter(
+        [
+            httpx.Response(200, json=_completion('{"ok": true}'), headers=_limited("10", "7.5s")),
+            httpx.Response(200, json=_completion('{"ok": true}'), headers=_limited("8000", "0s")),
+        ]
+    )
+    llm = _client(lambda req: next(responses), fake=fake)
+    await _ask(llm, max_wait=30)
+    await _ask(llm, max_wait=30)  # 10 tokens left: wait for the 7.5 s reset, no 429 burned
+    assert fake.slept == [7.5]
+
+
+async def test_long_window_moves_to_next_endpoint_and_reports_retry_after():
+    fake = FakeTime()
+    primary_calls = []
+
+    def handler(request):
+        if request.url.host == "groq.test":
+            primary_calls.append(1)
+            return httpx.Response(
+                200, json=_completion('{"ok": true}'), headers=_limited("0", "2m30s")
+            )
+        return httpx.Response(429, headers={"retry-after": "900"})
+
+    llm = _client(handler, fake=fake)
+    await _ask(llm)  # primary answers, then reports an empty token window for 150 s
+    with pytest.raises(LLMUnavailable) as info:
+        await _ask(llm, max_wait=60)
+    assert len(primary_calls) == 1  # not called again: the window is too far away
+    assert info.value.retry_after == 150.0  # the soonest of 150 s (primary) and 900 s
+    assert fake.slept == []
+
+
+async def test_truncated_output_is_flagged():
+    def handler(request):
+        return httpx.Response(200, json=_completion('{"ok": tr', finish="length"))
+
+    with pytest.raises(LLMUnavailable) as info:
+        await _ask(_client(handler))
+    assert info.value.truncated is True
+
+
+async def test_extra_body_and_cached_tokens():
+    seen = []
+
+    def handler(request):
+        seen.append(json.loads(request.content))
+        body = _completion('{"ok": true}')
+        body["usage"]["prompt_tokens_details"] = {"cached_tokens": 7}
+        return httpx.Response(200, json=body)
+
+    endpoints = [
+        LLMEndpoint(
+            "primary", "https://groq.test/v1", "gpt-oss", 5, "k", True, {"reasoning_effort": "low"}
+        ),
+    ]
+    _, call = await _ask(_client(handler, endpoints=endpoints))
+    assert seen[0]["reasoning_effort"] == "low"
+    assert call.cached_tokens == 7
+
+
+@pytest.mark.parametrize(
+    ("value", "seconds"),
+    [
+        ("7.66s", 7.66),
+        ("2m59.5s", 179.5),
+        ("1h2m", 3720.0),
+        ("120ms", 0.12),
+        ("3", 3.0),
+        ("", None),
+        ("soon", None),
+    ],
+)
+def test_duration_parsing(value, seconds):
+    from content_service.pipeline.llm import _duration
+
+    assert _duration(value) == (pytest.approx(seconds) if seconds is not None else None)
