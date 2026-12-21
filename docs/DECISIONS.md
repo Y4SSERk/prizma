@@ -80,7 +80,16 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
   lessons a day, and 8K tokens per minute makes the whole lesson take several minutes in the
   background even though the first formats arrive in seconds. `MAX_COURSES_PER_DAY` (default 5)
   protects the budget.
-- The golden set has its runner and manifest but no PDFs or baseline yet.
+- Golden set: 9 openly licensed PDFs (NASA guides, MIT OpenCourseWare notes); a 10th, the CDC
+  epidemiology text, was dropped at 152 pages. The first baseline (prompt `e10d3aa6a443`) holds
+  6 PDFs, mean score 77.9; `mit-algorithms-lec1`, `mit-probability-1a` and
+  `mit-western-philosophy-ses1` are still unscored because gpt-oss-120b hit its 200K tokens/day
+  cap. Rerun `golden run --update-baseline` after the reset (it merges). The first run exposed
+  that Groq reports strict-JSON truncation as an HTTP 400, now mapped to truncation so the batch
+  is split.
+- On some sections gpt-oss-20b returns JSON that breaks the format schema (HTTP 400); with the
+  primary out of quota, the section waits for the next window. Four golden PDFs used the
+  degraded concept step because the hosted calls failed and the local fallback is too slow.
 - The local fallback is slow on this laptop (i5-8365U, no GPU): about 3.5 minutes for the
   concept step alone with `llama3.2:3b`. Generating formats locally will not meet the < 20 s
   target; it works only as a slow backup.
