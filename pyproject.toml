@@ -47,3 +47,4 @@ addopts = "--import-mode=importlib -ra"
 testpaths = ["libs/prizma-common/tests", "services/core/tests", "services/content/tests", "services/inference/tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+markers = ["slow: calls a real LLM provider; run with PRIZMA_EXIT_GATE=1"]
