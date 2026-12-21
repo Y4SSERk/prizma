@@ -1,0 +1,88 @@
+"""Password hashing (argon2id), RS256 access tokens, opaque refresh tokens and API keys."""
+
+import hashlib
+import secrets
+import time
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import jwt
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+from cryptography.hazmat.primitives.asymmetric.rsa import RSAPrivateKey, RSAPublicKey
+from cryptography.hazmat.primitives.serialization import load_pem_private_key, load_pem_public_key
+
+from prizma_common.auth import ALGORITHM, jwk_thumbprint, public_jwk
+
+# argon2-cffi defaults to argon2id with RFC 9106 low-memory parameters.
+_hasher = PasswordHasher()
+# Verified when the email is unknown, so both login failures cost the same time.
+_DUMMY_HASH = _hasher.hash(secrets.token_urlsafe(16))
+
+
+def hash_password(password: str) -> str:
+    return _hasher.hash(password)
+
+
+def verify_password(password_hash: str | None, password: str) -> bool:
+    try:
+        return _hasher.verify(password_hash or _DUMMY_HASH, password) and password_hash is not None
+    except (VerifyMismatchError, VerificationError, InvalidHashError):
+        return False
+
+
+def sha256_hex(value: str) -> str:
+    return hashlib.sha256(value.encode()).hexdigest()
+
+
+def new_refresh_token() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def new_api_key(env: str) -> str:
+    return f"pk_{env}_{secrets.token_urlsafe(32)}"
+
+
+@dataclass(frozen=True)
+class SigningKeys:
+    private_key: RSAPrivateKey
+    public_key: RSAPublicKey
+    kid: str
+
+    @classmethod
+    def load(cls, private_path: Path, public_path: Path) -> "SigningKeys":
+        private_key = load_pem_private_key(private_path.read_bytes(), password=None)
+        public_key = load_pem_public_key(public_path.read_bytes())
+        if not isinstance(private_key, RSAPrivateKey) or not isinstance(public_key, RSAPublicKey):
+            raise ValueError("JWT keys must be RSA")
+        if private_key.public_key().public_numbers() != public_key.public_numbers():
+            raise ValueError("JWT public key does not match the private key")
+        return cls(private_key, public_key, jwk_thumbprint(public_key))
+
+    def jwks(self) -> dict[str, list[dict[str, str]]]:
+        return {"keys": [public_jwk(self.public_key, self.kid)]}
+
+
+class TokenIssuer:
+    def __init__(self, keys: SigningKeys, issuer: str, audience: str, ttl_seconds: int) -> None:
+        self.keys = keys
+        self.issuer = issuer
+        self.audience = audience
+        self.ttl_seconds = ttl_seconds
+
+    def issue_access_token(self, user_id: uuid.UUID, role: str) -> str:
+        now = int(time.time())
+        claims: dict[str, Any] = {
+            "iss": self.issuer,
+            "aud": self.audience,
+            "sub": str(user_id),
+            "role": role,
+            "iat": now,
+            "exp": now + self.ttl_seconds,
+            "jti": uuid.uuid4().hex,
+        }
+        return jwt.encode(
+            claims, self.keys.private_key, algorithm=ALGORITHM, headers={"kid": self.keys.kid}
+        )
