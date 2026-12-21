@@ -221,3 +221,21 @@ __marimo__/
 
 # Streamlit
 .streamlit/secrets.toml
+
+# --- Prizma ---
+# Secrets and keys (never commit)
+secrets/
+*.pem
+*.key
+.env.*
+!.env.example
+
+# Data, models, local databases
+data/
+models/
+*.onnx
+*.sqlite
+*.sqlite3
+*.db
+mlruns/
+mlartifacts/

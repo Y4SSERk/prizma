@@ -1,0 +1,22 @@
+[project]
+name = "core-service"
+version = "0.1.0"
+description = "Prizma core-service: auth, classes, learning loop."
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "prizma-common",
+    "alembic>=1.14",
+    "argon2-cffi>=23.1",
+    "asyncpg>=0.30",
+    "email-validator>=2.2",
+    "fastapi>=0.115",
+    "sqlalchemy[asyncio]>=2.0.36",
+    "uvicorn>=0.32",
+]
+
+[tool.uv.sources]
+prizma-common = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.9,<0.13"]
+build-backend = "uv_build"

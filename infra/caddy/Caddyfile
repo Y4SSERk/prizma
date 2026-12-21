@@ -1,0 +1,54 @@
+# Single entry point. Services are reachable only through these routes.
+{
+	order rate_limit before basic_auth
+	skip_install_trust
+}
+
+(service_defaults) {
+	# /metrics is for Prometheus on the internal network, never public.
+	@metrics path /metrics
+	respond @metrics 404
+}
+
+{$SITE_ADDRESS:localhost:8443} {
+	encode zstd gzip
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		-Server
+	}
+
+	handle_path /api/core/* {
+		# Login: 5 attempts per minute per client IP (spec section 5).
+		rate_limit {
+			zone login {
+				match {
+					method POST
+					path /auth/login
+				}
+				key {remote_host}
+				events 5
+				window 1m
+			}
+		}
+		import service_defaults
+		reverse_proxy core:8000
+	}
+
+	handle_path /api/content/* {
+		import service_defaults
+		reverse_proxy content:8000
+	}
+
+	handle_path /api/inference/* {
+		import service_defaults
+		reverse_proxy inference:8000
+	}
+
+	# The React build is served here from week 6.
+	handle {
+		respond 404
+	}
+}

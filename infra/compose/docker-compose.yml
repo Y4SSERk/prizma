@@ -1,0 +1,111 @@
+# Usage (from the repo root): make up
+#   docker compose -f infra/compose/docker-compose.yml --env-file .env --profile app up -d --build
+name: prizma
+
+x-python-service: &python-service
+  profiles: [app]
+  restart: unless-stopped
+  read_only: true
+  tmpfs: [/tmp]
+  security_opt: [no-new-privileges:true]
+  networks: [backend]
+
+x-common-env: &common-env
+  ENV: ${ENV:-dev}
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  JWT_ISSUER: ${JWT_ISSUER:-prizma-core}
+  JWT_AUDIENCE: ${JWT_AUDIENCE:-prizma}
+  JWKS_URL: http://core:8000/.well-known/jwks.json
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    profiles: [app]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-prizma}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-prizma}
+    volumes: [pgdata:/var/lib/postgresql/data]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    mem_limit: 256m
+    networks: [backend]
+
+  core:
+    <<: *python-service
+    build:
+      context: ../..
+      dockerfile: services/core/Dockerfile
+    image: prizma/core:dev
+    environment:
+      <<: *common-env
+      SERVICE_NAME: core
+      DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-prizma}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-prizma}
+      JWT_PRIVATE_KEY_PATH: /run/secrets/jwt/jwt_private.pem
+      JWT_PUBLIC_KEY_PATH: /run/secrets/jwt/jwt_public.pem
+      REFRESH_COOKIE_PATH: ${REFRESH_COOKIE_PATH:-/api/core/auth}
+      API_KEY_ENV: ${API_KEY_ENV:-dev}
+    volumes:
+      - ../../secrets:/run/secrets/jwt:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 160m
+
+  content:
+    <<: *python-service
+    build:
+      context: ../..
+      dockerfile: services/content/Dockerfile
+    image: prizma/content:dev
+    environment:
+      <<: *common-env
+      SERVICE_NAME: content
+    mem_limit: 160m
+
+  inference:
+    <<: *python-service
+    build:
+      context: ../..
+      dockerfile: services/inference/Dockerfile
+    image: prizma/inference:dev
+    environment:
+      <<: *common-env
+      SERVICE_NAME: inference
+    mem_limit: 448m
+
+  caddy:
+    build:
+      context: ../caddy
+    image: prizma/caddy:dev
+    profiles: [app]
+    restart: unless-stopped
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost:8443}
+    ports:
+      - "127.0.0.1:${CADDY_HTTP_PORT:-8080}:80"
+      - "127.0.0.1:${CADDY_HTTPS_PORT:-8443}:8443"
+    volumes:
+      - caddy_data:/data
+      - caddy_config:/config
+    depends_on:
+      core:
+        condition: service_healthy
+      content:
+        condition: service_healthy
+      inference:
+        condition: service_healthy
+    mem_limit: 48m
+    networks: [backend]
+
+networks:
+  backend:
+
+volumes:
+  pgdata:
+  caddy_data:
+  caddy_config:
