@@ -36,10 +36,51 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
   quotas, and the model cannot invent concepts.
 - **Measured:** 30-page PDF → chunks + concepts in 5.3 s with the primary (exit gate: < 20 s).
 
+## D4 · Sections are the unit of generation and caching (week 3)
+
+- **Spec:** the format cache key is hash(chunk, intelligence, level, prompt version).
+- **Built:** the same key over a *section* (consecutive chunks under one heading, at most about
+  1.6k tokens): hash(section text, intelligence, level, prompt version). The prompt version is a
+  hash of the prompt files, so editing a prompt never serves stale formats.
+- **Why:** per-chunk generation needs about 180 calls for a 30-page lesson, against a free quota
+  of 100 requests a day per model.
+
+## D5 · One call per section for all requested formats (week 3)
+
+- **Spec:** 3 formats generated concurrently with LangGraph `Send`.
+- **Built:** one call per section returns every missing (intelligence, level) pair (6 for
+  Data + Information), so the source text is sent once. `Send` fans out over *sections* instead,
+  with bounded concurrency, and the first section is generated first.
+- **Why:** a third of the requests and tokens. Measured: first 6 formats of a 30-page PDF in
+  10–12 s including analysis (gate: < 60 s), about 3.1k prompt + 0.7–1.4k completion tokens per
+  section. Provider prompt caching works: the stable prefix (rules, levels, the lesson's 3
+  intelligence configs and examples) came back as 1,792 cached tokens.
+
+## D6 · Exact duplicates only, until embeddings exist (week 3)
+
+- **Spec:** near-duplicate chunks (cosine ≥ 0.97) reuse cached output.
+- **Built:** identical text (same section hash) reuses cached formats and the cached concept call,
+  so a re-upload costs 0 tokens. Cosine matching needs the embedding model from week 4.
+
+## D7 · Formats: hosted models only, then wait (week 3)
+
+- Format generation uses `openai/gpt-oss-120b`, then `openai/gpt-oss-20b` (Groq counts quota per
+  model). Local Ollama is not used for formats: at about 5 tokens/s a section would take minutes.
+- When both hosted models are out of quota, the job is deferred to the provider's reset time
+  without spending an attempt; formats already made stay cached, so the retry resumes.
+- `gpt-oss-120b` intermittently fails Groq's strict JSON-schema validation on the format schema
+  (`json_validate_failed`); the 20b model then answers. Worth watching on the golden set.
+- `reasoning_effort: low` on gpt-oss cuts hidden reasoning tokens.
+
 ## Open: week 3 targets need revisiting
 
-- The Groq free tier is capped (about 100 requests and 200K tokens per day per model, 8K tokens
-  per minute). At the spec's ≤ 35k tokens per lesson that is about 5 full lessons a day.
+- The Groq free tier is capped (100 requests and about 200K tokens per day per model, 8K tokens
+  per minute; the request cap is confirmed by the response headers). A 30-page lesson needs about
+  10 section calls for Data + Information, so the two models together allow roughly 15–20 full
+  lessons a day, and 8K tokens per minute makes the whole lesson take several minutes in the
+  background even though the first formats arrive in seconds. `MAX_COURSES_PER_DAY` (default 5)
+  protects the budget.
+- The golden set has its runner and manifest but no PDFs or baseline yet.
 - The local fallback is slow on this laptop (i5-8365U, no GPU): about 3.5 minutes for the
   concept step alone with `llama3.2:3b`. Generating formats locally will not meet the < 20 s
   target; it works only as a slow backup.
