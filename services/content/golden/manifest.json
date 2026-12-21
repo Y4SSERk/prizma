@@ -1,3 +1,67 @@
 {
- "pdfs": []
+ "pdfs": [
+  {
+   "id": "nasa-water-cycle",
+   "title": "Exploring the Water Cycle, Teacher's Guide (NASA GPM)",
+   "source_url": "https://gpm.nasa.gov/education/sites/default/files/lesson_plan_files/exploring-water-cycle/Exploring%20the%20Water%20Cycle%20TG%20v2.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "4417f414a1f3fb7be5a5d6162bef3d66d168a9c9326d8fd880b33da804c757f1"
+  },
+  {
+   "id": "nasa-photosynthesis",
+   "title": "Photosynthesis (NASA Next Gen STEM)",
+   "source_url": "https://www.nasa.gov/wp-content/uploads/2023/08/photosynthesis-cc-ngs-082823.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "e3652a4fb391dd9e39185cd0dd3a08514e52cf581f2cbc7564b8f7d623375e87"
+  },
+  {
+   "id": "nasa-spheres-of-earth",
+   "title": "Spheres of Earth, Teacher Guide (NASA ARES)",
+   "source_url": "https://ares.jsc.nasa.gov/interaction/eeab/pdfs/soe/spheresofearthteacherguidev3.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "aa54a4902b340a86c89b952f60a02a7bef4539b0f1f658cf20980ae0fd97e372"
+  },
+  {
+   "id": "nasa-earth-system",
+   "title": "Our Mission to Planet Earth: a guide to teaching Earth system science (NASA)",
+   "source_url": "https://ntrs.nasa.gov/api/citations/19950007237/downloads/19950007237.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "4b1baac8ac257ac1eba0d32e3649d68fed892afc6f7ddea4d7e39e1be09aef90"
+  },
+  {
+   "id": "mit-algorithms-lec1",
+   "title": "MIT 6.006 Introduction to Algorithms, Lecture 1 (Spring 2020)",
+   "source_url": "https://ocw.mit.edu/courses/6-006-introduction-to-algorithms-spring-2020/477c78e0af2df61fa205bcc6cb613ceb_MIT6_006S20_lec1.pdf",
+   "license": "CC BY-NC-SA 4.0 (MIT OpenCourseWare)",
+   "sha256": "8f2f9c1ce1b63313344c86491870e487da796de71b3312ea05b681a00a5b2de5"
+  },
+  {
+   "id": "mit-microeconomics-lec1",
+   "title": "MIT 14.01 Principles of Microeconomics, Lecture Summary 1 (Fall 2023)",
+   "source_url": "https://www.ocw.mit.edu/courses/14-01-principles-of-microeconomics-fall-2023/mit14_01_f23_lec1.pdf",
+   "license": "CC BY-NC-SA 4.0 (MIT OpenCourseWare)",
+   "sha256": "f6f44a7f08e5d673a8148e349594e5c0d77b0d9341a8fd7d4c8f6b80b014b990"
+  },
+  {
+   "id": "mit-probability-1a",
+   "title": "MIT 18.05 Introduction to Probability and Statistics, Reading 1a (Spring 2022)",
+   "source_url": "https://ocw.mit.edu/courses/18-05-introduction-to-probability-and-statistics-spring-2022/mit18_05_s22_class01-prep-a.pdf",
+   "license": "CC BY-NC-SA 4.0 (MIT OpenCourseWare)",
+   "sha256": "be276cbf2f9a8e6c07f19790cfa33c47135cb14c409a166f0fc92c8dac0c4fdb"
+  },
+  {
+   "id": "mit-philosophy-handout1",
+   "title": "MIT 24.00 Problems of Philosophy, Handout 1: Basics of Analytic Philosophy (Fall 2019)",
+   "source_url": "https://ocw.mit.edu/courses/24-00-problems-of-philosophy-fall-2019/fe6a7d62e3df817bd9c38340be9cb9b9_MIT24_00F19_lecturehandout1.pdf",
+   "license": "CC BY-NC-SA 4.0 (MIT OpenCourseWare)",
+   "sha256": "f6a001976ea406dba5f7ac8e65eab09ee252fec6362cff1546265ba8534532a2"
+  },
+  {
+   "id": "mit-western-philosophy-ses1",
+   "title": "MIT 24.01 Classics of Western Philosophy, Session 1: the Apology and the Crito (Spring 2016)",
+   "source_url": "https://ocw.mit.edu/courses/24-01-classics-of-western-philosophy-spring-2016/130ede2759b0cb65f068a0377362732f_MIT24_01S16_SES1.pdf",
+   "license": "CC BY-NC-SA 4.0 (MIT OpenCourseWare)",
+   "sha256": "2bf9cf9e5370ea7e307b9660a501e0ab39e903185a3f14f0473cd863fcd6bb9f"
+  }
+ ]
 }
