@@ -221,6 +221,10 @@ class LLMClient:
                 raise EndpointError(f"HTTP 429: {resp.text[:200]}", retry_after=wait)
             break
         if resp.status_code != 200:
+            # With strict JSON, Groq reports a cut-off answer as a 400 instead of
+            # finish_reason=length; treat it as truncation so callers can split the batch.
+            if resp.status_code == 400 and "max completion tokens" in resp.text.lower():
+                raise OutputTruncated(f"output truncated (HTTP 400): {resp.text[:200]}")
             raise EndpointError(f"HTTP {resp.status_code}: {resp.text[:200]}")
         payload = resp.json()
         choice = payload["choices"][0]

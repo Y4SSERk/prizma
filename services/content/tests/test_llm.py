@@ -193,6 +193,31 @@ async def test_truncated_output_is_flagged():
     assert info.value.truncated is True
 
 
+async def test_strict_json_truncation_400_is_flagged():
+    message = (
+        "max completion tokens reached before generating a valid document: the output was "
+        "truncated to fit max_completion_tokens"
+    )
+
+    def handler(request):
+        return httpx.Response(
+            400, json={"error": {"message": message, "code": "json_validate_failed"}}
+        )
+
+    with pytest.raises(LLMUnavailable) as info:
+        await _ask(_client(handler))
+    assert info.value.truncated is True
+
+
+async def test_other_400_is_not_truncation():
+    def handler(request):
+        return httpx.Response(400, json={"error": {"message": "Failed to validate JSON."}})
+
+    with pytest.raises(LLMUnavailable) as info:
+        await _ask(_client(handler))
+    assert info.value.truncated is False
+
+
 async def test_extra_body_and_cached_tokens():
     seen = []
 
