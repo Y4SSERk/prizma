@@ -2,7 +2,8 @@
 
 import asyncio
 import os
-from collections.abc import AsyncIterator
+import textwrap
+from collections.abc import AsyncIterator, Callable
 
 import pytest
 from sqlalchemy import text
@@ -14,6 +15,138 @@ from content_service.migrate import upgrade
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL", "postgresql+asyncpg://prizma:prizma@127.0.0.1:55432/prizma_test"
 )
+
+
+# --- PDF generation (no fixture files: a minimal valid PDF writer) ----------------------------
+
+
+def make_pdf(pages: list[list[str]]) -> bytes:
+    """Build a text PDF; each page is a list of lines (Helvetica 11pt, wrapped at 90 chars)."""
+    objects: list[bytes] = []
+
+    def add(body: bytes) -> int:
+        objects.append(body)
+        return len(objects)
+
+    font = add(b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>")
+    pages_id = len(objects) + 1 + 2 * len(pages)  # reserve: page+content per page, then Pages
+    kids = []
+    for lines in pages:
+        wrapped: list[str] = []
+        for line in lines:
+            wrapped.extend(textwrap.wrap(line, 90) or [""])
+        ops = ["BT", "/F1 11 Tf", "13 TL", "50 790 Td"]
+        for line in wrapped:
+            safe = line.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
+            ops.append(f"({safe}) Tj T*")
+        ops.append("ET")
+        stream = "\n".join(ops).encode("cp1252", "replace")
+        content = add(b"<< /Length %d >>\nstream\n" % len(stream) + stream + b"\nendstream")
+        kids.append(
+            add(
+                b"<< /Type /Page /Parent %d 0 R /MediaBox [0 0 595 842] "
+                b"/Resources << /Font << /F1 %d 0 R >> >> /Contents %d 0 R >>"
+                % (pages_id, font, content)
+            )
+        )
+    assert (
+        add(
+            b"<< /Type /Pages /Kids [%s] /Count %d >>"
+            % (b" ".join(b"%d 0 R" % k for k in kids), len(kids))
+        )
+        == pages_id
+    )
+    catalog = add(b"<< /Type /Catalog /Pages %d 0 R >>" % pages_id)
+
+    out = bytearray(b"%PDF-1.4\n")
+    offsets = []
+    for number, body in enumerate(objects, start=1):
+        offsets.append(len(out))
+        out += b"%d 0 obj\n" % number + body + b"\nendobj\n"
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objects) + 1)
+    out += b"".join(b"%010d 00000 n \n" % o for o in offsets)
+    out += b"trailer\n<< /Size %d /Root %d 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (
+        len(objects) + 1,
+        catalog,
+        xref,
+    )
+    return bytes(out)
+
+
+SAMPLE_COURSE = [
+    [
+        "Biology 101",
+        "",
+        "1 Photosynthesis",
+        "",
+        "Photosynthesis is the process by which green plants convert light energy into chemical "
+        "energy stored in glucose. Photosynthesis takes place in the chloroplast, an organelle "
+        "found in plant cells. The chloroplast contains chlorophyll, a green pigment that absorbs "
+        "light energy.",
+        "",
+        "Chlorophyll is a pigment that absorbs mostly blue and red light and reflects green light. "
+        "Because chlorophyll reflects green light, leaves look green. Without chlorophyll, the "
+        "chloroplast could not capture light energy for photosynthesis.",
+        "",
+        "1",
+    ],
+    [
+        "Biology 101",
+        "",
+        "1.1 Light-Dependent Reactions",
+        "",
+        "The light-dependent reactions take place in the thylakoid membrane of the chloroplast. "
+        "They use light energy absorbed by chlorophyll to split water and produce ATP and NADPH. "
+        "Oxygen is released as a by-product of the light-dependent reactions.",
+        "",
+        "ATP is a molecule that stores and transfers chemical energy within cells. NADPH is a "
+        "carrier molecule that supplies electrons. Both ATP and NADPH are then used by the "
+        "Calvin cycle.",
+        "",
+        "2",
+    ],
+    [
+        "Biology 101",
+        "",
+        "1.2 The Calvin Cycle",
+        "",
+        "The Calvin cycle is a series of reactions in the stroma that fixes carbon dioxide into "
+        "glucose. The Calvin cycle uses the ATP and NADPH made by the light-dependent reactions. "
+        "Carbon fixation is the first stage of the Calvin cycle.",
+        "",
+        "Carbon fixation is the process of attaching carbon dioxide to an organic molecule. The "
+        "enzyme that performs carbon fixation is called rubisco. The Calvin cycle repeats to "
+        "build one molecule of glucose from six molecules of carbon dioxide.",
+        "",
+        "3",
+    ],
+    [
+        "Biology 101",
+        "",
+        "2 Cellular Respiration",
+        "",
+        "Cellular respiration is the process by which cells break down glucose to release energy "
+        "as ATP. Cellular respiration depends on photosynthesis, because photosynthesis produces "
+        "the glucose that cellular respiration breaks down.",
+        "",
+        "Glycolysis is the first stage of cellular respiration and splits glucose into two "
+        "molecules of pyruvate. The mitochondrion is the organelle where most ATP is made during "
+        "cellular respiration.",
+        "",
+        "4",
+    ],
+]
+
+
+@pytest.fixture(scope="session")
+def sample_pdf() -> bytes:
+    return make_pdf(SAMPLE_COURSE)
+
+
+@pytest.fixture(scope="session")
+def pdf_factory() -> Callable[[list[list[str]]], bytes]:
+    return make_pdf
 
 
 # --- database ----------------------------------------------------------------------------------
