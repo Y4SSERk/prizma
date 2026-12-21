@@ -28,9 +28,19 @@ class ContentSettings(PrizmaSettings):
     llm_primary_model: str = "openai/gpt-oss-120b"
     llm_primary_key: str = ""
     llm_primary_timeout_seconds: float = 30.0
+    # Second hosted model on the same provider: Groq counts quota per model, so this doubles
+    # the free daily budget. Leave empty to disable.
+    llm_secondary_model: str = "openai/gpt-oss-20b"
+    # gpt-oss models think before answering; "low" keeps hidden reasoning tokens small.
+    llm_reasoning_effort: str = "low"
     llm_fallback_url: str = "http://host.docker.internal:11434/v1"
     llm_fallback_model: str = "llama3.2:3b"
     llm_fallback_timeout_seconds: float = 240.0
+
+    # Format generation (week 3).
+    generation_concurrency: int = 2  # sections generated at once (free tiers are rate-limited)
+    generation_max_wait_seconds: float = 65.0  # wait this long for a rate window, then defer
+    max_courses_per_day: int = 5  # per user; protects the free daily token budget
 
 
 @lru_cache

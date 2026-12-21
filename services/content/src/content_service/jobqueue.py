@@ -94,6 +94,30 @@ async def fail(session: AsyncSession, job: Job, error: str, *, retryable: bool =
     return retry
 
 
+async def defer(
+    session: AsyncSession,
+    job: Job,
+    seconds: float,
+    reason: str,
+    result: dict[str, Any] | None = None,
+) -> None:
+    """Put a job back for later without spending an attempt (e.g. the LLM quota is used up)."""
+    await session.execute(
+        update(Job)
+        .where(Job.id == job.id)
+        .values(
+            status=JobStatus.QUEUED,
+            attempts=Job.attempts - 1,
+            run_after=_now() + timedelta(seconds=seconds),
+            last_error=reason[:2000],
+            result=result,
+            locked_at=None,
+            locked_by=None,
+        )
+    )
+    await session.commit()
+
+
 async def requeue_stale(session: AsyncSession, lease_seconds: int) -> int:
     """Put back jobs whose worker died mid-run; fail them if they are out of attempts."""
     cutoff = _now() - timedelta(seconds=lease_seconds)

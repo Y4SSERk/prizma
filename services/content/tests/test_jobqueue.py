@@ -113,3 +113,14 @@ async def test_concurrent_workers_never_share_a_job(database_url):
             await s.execute(delete(Job).where(Job.owner_id == owner))
             await s.commit()
         await engine.dispose()
+
+
+async def test_defer_keeps_attempts_and_reschedules(session):
+    await _enqueue(session)
+    claimed = await jobqueue.claim(session, "w1")
+    await jobqueue.defer(session, claimed, 600, "quota", result={"deferrals": 1})
+    await session.refresh(claimed)
+    assert claimed.status == JobStatus.QUEUED and claimed.attempts == 0
+    assert claimed.run_after > datetime.now(UTC) + timedelta(seconds=590)
+    assert claimed.result == {"deferrals": 1} and claimed.last_error == "quota"
+    assert await jobqueue.claim(session, "w1") is None  # not runnable before run_after
