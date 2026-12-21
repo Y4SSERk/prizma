@@ -28,7 +28,7 @@ ps:
 	$(COMPOSE) ps
 
 admin:              ## Create an admin: make admin EMAIL=you@example.com
-	$(COMPOSE) exec -e ADMIN_PASSWORD core python -m core_service.cli create-admin --email $(EMAIL)
+	$(COMPOSE) exec -T -e ADMIN_PASSWORD core python -m core_service.cli create-admin --email $(EMAIL)
 
 test-db:            ## Disposable Postgres for the test suite on 127.0.0.1:55432
 	@docker start $(TEST_DB) >/dev/null 2>&1 || MSYS_NO_PATHCONV=1 docker run -d --name $(TEST_DB) \
