@@ -1,0 +1,18 @@
+[project]
+name = "prizma-common"
+version = "0.1.0"
+description = "Shared library for Prizma services: settings, logging, metrics, JWT verification."
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "fastapi>=0.115",
+    "httpx>=0.28",
+    "orjson>=3.10",
+    "prometheus-client>=0.21",
+    "pydantic>=2.9",
+    "pydantic-settings>=2.6",
+    "pyjwt[crypto]>=2.10",
+]
+
+[build-system]
+requires = ["uv_build>=0.9,<0.13"]
+build-backend = "uv_build"
