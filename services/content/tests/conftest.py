@@ -3,14 +3,25 @@
 import asyncio
 import os
 import textwrap
+import time
+import uuid
 from collections.abc import AsyncIterator, Callable
+from typing import Any
 
+import httpx
+import jwt
 import pytest
+from cryptography.hazmat.primitives.asymmetric import rsa
+from fastapi import FastAPI
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from content_service.config import ContentSettings
+from content_service.db import get_session
+from content_service.main import create_app
 from content_service.migrate import upgrade
+from prizma_common.auth import JWTVerifier, StaticKeyProvider, jwk_thumbprint
 
 TEST_DATABASE_URL = os.environ.get(
     "TEST_DATABASE_URL", "postgresql+asyncpg://prizma:prizma@127.0.0.1:55432/prizma_test"
@@ -197,3 +208,94 @@ async def sessionmaker() -> AsyncIterator[async_sessionmaker[AsyncSession]]:
 async def session(sessionmaker: async_sessionmaker[AsyncSession]) -> AsyncIterator[AsyncSession]:
     async with sessionmaker() as s:
         yield s
+
+
+# --- auth + app --------------------------------------------------------------------------------
+
+ISSUER, AUDIENCE = "prizma-core", "prizma"
+
+
+@pytest.fixture(scope="session")
+def signing_key() -> rsa.RSAPrivateKey:
+    return rsa.generate_private_key(public_exponent=65537, key_size=2048)
+
+
+@pytest.fixture(scope="session")
+def settings() -> ContentSettings:
+    return ContentSettings(
+        _env_file=None,
+        env="test",
+        database_url=TEST_DATABASE_URL,
+        max_upload_bytes=200_000,
+        max_pages=10,
+        llm_primary_key="",
+        llm_fallback_url="",
+    )
+
+
+@pytest.fixture
+def app(
+    settings: ContentSettings,
+    signing_key: rsa.RSAPrivateKey,
+    sessionmaker: async_sessionmaker[AsyncSession],
+) -> FastAPI:
+    kid = jwk_thumbprint(signing_key.public_key())
+    verifier = JWTVerifier(StaticKeyProvider({kid: signing_key.public_key()}), ISSUER, AUDIENCE)
+    app = create_app(settings, verifier=verifier)
+
+    async def override() -> AsyncIterator[AsyncSession]:
+        async with sessionmaker() as s:
+            yield s
+
+    app.dependency_overrides[get_session] = override
+    return app
+
+
+class Api:
+    """Test helper: mint tokens and call the content API (importlib mode can't import conftest)."""
+
+    def __init__(self, client: httpx.AsyncClient, key: rsa.RSAPrivateKey) -> None:
+        self.client = client
+        self.key = key
+        self.kid = jwk_thumbprint(key.public_key())
+
+    def token(self, role: str = "student", sub: str | None = None, **overrides: Any) -> str:
+        now = int(time.time())
+        claims = {
+            "iss": ISSUER,
+            "aud": AUDIENCE,
+            "sub": sub or str(uuid.uuid4()),
+            "role": role,
+            "iat": now,
+            "exp": now + 900,
+            "jti": uuid.uuid4().hex,
+        } | overrides
+        return jwt.encode(claims, self.key, algorithm="RS256", headers={"kid": self.kid})
+
+    @staticmethod
+    def bearer(token: str) -> dict[str, str]:
+        return {"Authorization": f"Bearer {token}"}
+
+    async def upload(
+        self,
+        token: str,
+        data: bytes,
+        *,
+        filename: str = "course.pdf",
+        content_type: str = "application/pdf",
+        **form: str,
+    ) -> httpx.Response:
+        return await self.client.post(
+            "/courses",
+            headers=self.bearer(token),
+            files={"file": (filename, data, content_type)},
+            data=form,
+        )
+
+
+@pytest.fixture
+async def api(app: FastAPI, signing_key: rsa.RSAPrivateKey) -> AsyncIterator[Api]:
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=app), base_url="http://test"
+    ) as client:
+        yield Api(client, signing_key)
