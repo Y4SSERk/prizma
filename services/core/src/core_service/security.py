@@ -16,8 +16,10 @@ from cryptography.hazmat.primitives.serialization import load_pem_private_key, l
 
 from prizma_common.auth import ALGORITHM, jwk_thumbprint, public_jwk
 
-# argon2-cffi defaults to argon2id with RFC 9106 low-memory parameters.
-_hasher = PasswordHasher()
+# argon2id with the OWASP minimum profile (m=19 MiB, t=2, p=1). argon2-cffi's default (64 MiB)
+# would let two concurrent logins push core-service past its 160 MB container limit.
+# Parameters are stored in each hash, so changing them later still verifies old hashes.
+_hasher = PasswordHasher(time_cost=2, memory_cost=19 * 1024, parallelism=1)
 # Verified when the email is unknown, so both login failures cost the same time.
 _DUMMY_HASH = _hasher.hash(secrets.token_urlsafe(16))
 

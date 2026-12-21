@@ -219,3 +219,9 @@ async def test_logout_revokes_family_and_clears_cookie(api):
 
 async def test_logout_without_cookie_is_204(api):
     assert (await api.logout_with(None)).status_code == 204
+
+
+async def test_password_hash_uses_owasp_argon2id_profile(api, session):
+    await api.register(email="params@example.com")
+    user = await session.scalar(select(User).where(User.email == "params@example.com"))
+    assert "$argon2id$v=19$m=19456,t=2,p=1$" in user.password_hash
