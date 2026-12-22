@@ -90,6 +90,8 @@ services:
     environment:
       <<: [*common-env, *content-env]
       SERVICE_NAME: content-worker
+      INFERENCE_URL: http://inference:8000
+      CONTENT_INFERENCE_API_KEY: ${CONTENT_INFERENCE_API_KEY:-}
     extra_hosts:
       - host.docker.internal:host-gateway  # local Ollama fallback on the host
     healthcheck:

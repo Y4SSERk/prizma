@@ -37,6 +37,11 @@ jobs:
           cache-dependency-glob: uv.lock
       - run: uv python install
       - run: uv sync --frozen
+      - uses: actions/cache@v6
+        with:
+          path: models
+          key: onnx-${{ hashFiles('scripts/fetch_models.py') }}
+      - run: uv run python scripts/fetch_models.py
       - run: uv run ruff check .
       - run: uv run ruff format --check .
       - run: uv run pytest
