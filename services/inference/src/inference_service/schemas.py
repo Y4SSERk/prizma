@@ -1,0 +1,73 @@
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from inference_service.onnx_models import EMBEDDING_DIM
+
+MAX_ITEMS = 64
+Text = Annotated[str, Field(min_length=1, max_length=8000)]
+Finite = Annotated[float, Field(allow_inf_nan=False)]
+Vector = Annotated[list[Finite], Field(min_length=EMBEDDING_DIM, max_length=EMBEDDING_DIM)]
+Level = Literal["data", "information", "knowledge", "wisdom"]
+
+
+class _In(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+class EmbedIn(_In):
+    texts: list[Text] = Field(min_length=1, max_length=MAX_ITEMS)
+
+
+class EmbedOut(BaseModel):
+    model_version: str
+    vectors: list[list[float]]
+
+
+class DikwIn(_In):
+    """Texts, or embeddings already computed by /embed (computed once, reused)."""
+
+    texts: list[Text] | None = Field(default=None, min_length=1, max_length=MAX_ITEMS)
+    embeddings: list[Vector] | None = Field(default=None, min_length=1, max_length=MAX_ITEMS)
+
+    @model_validator(mode="after")
+    def exactly_one(self) -> "DikwIn":
+        if (self.texts is None) == (self.embeddings is None):
+            raise ValueError("send either texts or embeddings")
+        return self
+
+
+class DikwPrediction(BaseModel):
+    id: str
+    level: Level
+    probabilities: dict[str, float]
+
+
+class DikwOut(BaseModel):
+    model_version: str
+    predictions: list[DikwPrediction]
+
+
+class NliPair(_In):
+    premise: Text
+    hypothesis: Annotated[str, Field(min_length=1, max_length=2000)]
+
+
+class NliIn(_In):
+    pairs: list[NliPair] = Field(min_length=1, max_length=MAX_ITEMS)
+
+
+class NliPrediction(BaseModel):
+    id: str
+    label: Literal["contradiction", "entailment", "neutral"]
+    probabilities: dict[str, float]
+
+
+class NliOut(BaseModel):
+    model_version: str
+    predictions: list[NliPrediction]
+
+
+class ReloadOut(BaseModel):
+    reloaded: bool
+    versions: dict[str, str]
