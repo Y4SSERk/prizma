@@ -21,6 +21,7 @@ from content_service import jobqueue
 from content_service.cache import DbCache
 from content_service.config import ContentSettings, get_settings
 from content_service.db import make_engine, make_sessionmaker
+from content_service.inference import InferenceClient
 from content_service.models import CourseStatus, Job
 from content_service.pipeline.generate import LEVELS, FormatGenerator
 from content_service.pipeline.graph import build_graph
@@ -71,6 +72,14 @@ def build_llm(settings: ContentSettings, client: httpx.AsyncClient) -> LLMClient
     return LLMClient([*hosted, local], client)
 
 
+def build_inference(settings: ContentSettings, client: httpx.AsyncClient) -> InferenceClient | None:
+    key = settings.content_inference_api_key.get_secret_value()
+    if not settings.inference_url or not key:
+        log.warning("inference-service not configured: no DIKW tags or faithfulness check")
+        return None
+    return InferenceClient(client, settings.inference_url, key, settings.inference_timeout_seconds)
+
+
 MAX_DEFERRALS = 48  # a generate job waiting on the LLM quota gives up after this many waits
 
 
@@ -82,11 +91,13 @@ class Worker:
         graph,
         generator: FormatGenerator | None = None,
         worker_id: str | None = None,
+        inference: InferenceClient | None = None,
     ) -> None:
         self.settings = settings
         self.sessionmaker = sessionmaker
         self.graph = graph
         self.generator = generator
+        self.inference = inference
         self.worker_id = worker_id or f"{socket.gethostname()}-{os.getpid()}"
         self.stop = asyncio.Event()
         self.heartbeat = Path(settings.worker_heartbeat_path)
@@ -113,7 +124,9 @@ class Worker:
             levels = [lv for lv in job.payload.get("levels", []) if lv in LEVELS]
             if not levels:
                 raise PdfRejected("generate job without valid levels")
-            return await generate_formats(self.sessionmaker, self.generator, course_id, levels)
+            return await generate_formats(
+                self.sessionmaker, self.generator, course_id, levels, self.inference
+            )
         raise PdfRejected(f"unknown job kind {job.kind!r}")
 
     async def handle(self, job: Job) -> None:
@@ -209,13 +222,17 @@ async def main() -> None:
         sessionmaker = make_sessionmaker(engine)
         llm = build_llm(settings, client)
         cache = DbCache(sessionmaker)
+        inference = build_inference(settings, client)
         generator = FormatGenerator(
             llm,
             cache,
             concurrency=settings.generation_concurrency,
             max_wait=settings.generation_max_wait_seconds,
+            nli=inference,
         )
-        worker = Worker(settings, sessionmaker, build_graph(llm, cache), generator)
+        worker = Worker(
+            settings, sessionmaker, build_graph(llm, cache), generator, inference=inference
+        )
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGTERM, signal.SIGINT):
             with contextlib.suppress(NotImplementedError):  # not available on Windows

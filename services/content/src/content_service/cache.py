@@ -42,6 +42,8 @@ class FormatRow:
     prompt_version: str
     content: dict[str, Any]
     model: str
+    faithfulness: float | None = None
+    flagged: bool = False
 
 
 @dataclass(frozen=True, slots=True)

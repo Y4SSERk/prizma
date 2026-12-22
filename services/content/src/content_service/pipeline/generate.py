@@ -18,7 +18,7 @@ import operator
 import re
 import time
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Annotated, Any, Literal, Protocol, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -26,6 +26,8 @@ from langgraph.types import Send
 from pydantic import BaseModel, ConfigDict, Field
 
 from content_service.cache import Cache, FormatRow, format_key, sha256_hex
+from content_service.inference import InferenceUnavailable
+from content_service.pipeline import faithfulness
 from content_service.pipeline.llm import LLMCall, LLMClient, LLMUnavailable
 from content_service.pipeline.refine import content_words
 from content_service.pipeline.routing import INTELLIGENCES
@@ -256,7 +258,13 @@ def clean_format(fmt: _Format, allowed: Sequence[str], chunk_ords: Sequence[int]
         return None
     sources = sorted({c for c in fmt.source_chunks if c in set(chunk_ords)}) or list(chunk_ords)
     title = " ".join(fmt.title.split())[:120] or "Untitled"
-    return {"title": title, "blocks": blocks, "source_chunks": sources}
+    return {
+        "title": title,
+        "blocks": blocks,
+        "source_chunks": sources,
+        # Positions in the section: still right when another course reuses the format.
+        "source_index": [i for i, c in enumerate(chunk_ords) if c in sources],
+    }
 
 
 def format_text(content: dict[str, Any]) -> str:
@@ -271,7 +279,7 @@ def format_text(content: dict[str, Any]) -> str:
 
 def grounding(content: dict[str, Any], source: str, concepts: Sequence[str]) -> float:
     """Share of the format's content words found in the section or the course concepts.
-    A cheap signal until NLI (week 4); creative formats (dialogue names) score lower."""
+    A cheap signal beside the NLI check; creative formats (dialogue names) score lower."""
     words = content_words(format_text(content))
     if not words:
         return 0.0
@@ -292,6 +300,9 @@ class SectionResult:
     missing: list[Pair] = field(default_factory=list)
     calls: list[dict[str, Any]] = field(default_factory=list)
     grounding: list[float] = field(default_factory=list)
+    checked: int = 0  # formats that went through the faithfulness check
+    regenerated: int = 0
+    flagged: int = 0
     seconds: float = 0.0
     error: str | None = None
     retry_after: float | None = None
@@ -306,12 +317,14 @@ class FormatGenerator:
         prompts: Prompts = PROMPTS,
         concurrency: int = 2,
         max_wait: float = 65.0,
+        nli: faithfulness.Nli | None = None,
     ) -> None:
         self.llm = llm
         self.cache = cache
         self.prompts = prompts
         self.semaphore = asyncio.Semaphore(max(1, concurrency))
         self.max_wait = max_wait
+        self.nli = nli
 
     def key(self, section: SectionInput, pair: Pair) -> str:
         return format_key(section.text_hash, pair[0], pair[1], self.prompts.version)
@@ -364,8 +377,9 @@ class FormatGenerator:
                 result.error, result.retry_after = str(exc)[:500], exc.retry_after
                 continue
             result.calls.append(asdict(call))
-            await self.cache.put_formats(rows)
             source = " ".join(text for _, text in section.chunks)
+            rows = await self._verify(section, system, rows, concepts, keys, result, source)
+            await self.cache.put_formats(rows)
             result.grounding += [grounding(r.content, source, concepts) for r in rows]
             result.generated += len(rows)
             done = {(r.intelligence, r.dikw_level) for r in rows}
@@ -377,6 +391,51 @@ class FormatGenerator:
         for batch in batches:
             result.missing += batch
 
+    async def _verify(
+        self,
+        section: SectionInput,
+        system: str,
+        rows: list[FormatRow],
+        concepts: Sequence[str],
+        keys: dict[Pair, str],
+        result: SectionResult,
+        source: str,
+    ) -> list[FormatRow]:
+        """NLI check; formats with too many unsupported sentences get one more try, the better
+        version is kept, and it is flagged if it still fails. No NLI: formats pass unchecked."""
+        if self.nli is None:
+            return rows
+
+        async def score(batch: list[FormatRow]) -> list[tuple[FormatRow, list[str]]]:
+            verdicts = await faithfulness.check(self.nli, [r.content for r in batch], source)
+            return [
+                (replace(r, faithfulness=v.score, flagged=not v.ok), v.unsupported)
+                for r, v in zip(batch, verdicts, strict=True)
+            ]
+
+        try:
+            scored = await score(rows)
+        except InferenceUnavailable:
+            return rows
+        best = {(r.intelligence, r.dikw_level): r for r, _ in scored}
+        result.checked += len(best)
+        failed = [pair for pair, r in best.items() if r.flagged]
+        if failed:
+            avoid = [c for r, bad in scored if r.flagged for c in bad]
+            try:
+                again, call = await self._call(section, system, failed, concepts, keys, avoid)
+                result.calls.append(asdict(call))
+                result.regenerated += len(again)
+                for r, _ in await score(again):
+                    old = best[r.intelligence, r.dikw_level]
+                    # None (nothing factual left) has nothing unsupported either.
+                    if r.faithfulness is None or r.faithfulness > (old.faithfulness or 0):
+                        best[r.intelligence, r.dikw_level] = r
+            except (LLMUnavailable, InferenceUnavailable) as exc:
+                log.warning("no second try for flagged formats", extra={"error": str(exc)[:200]})
+        result.flagged += sum(r.flagged for r in best.values())
+        return list(best.values())
+
     async def _call(
         self,
         section: SectionInput,
@@ -384,6 +443,7 @@ class FormatGenerator:
         batch: list[Pair],
         concepts: Sequence[str],
         keys: dict[Pair, str],
+        avoid: Sequence[str] = (),
     ) -> tuple[list[FormatRow], LLMCall]:
         if self.llm is None:
             raise LLMUnavailable("no LLM configured")
@@ -395,6 +455,12 @@ class FormatGenerator:
             f'<section_text heading="{heading}">\n{text}\n</section_text>\n\n'
             f"Produce exactly these formats (intelligence, level): {wanted}"
         )
+        if avoid:
+            listed = "\n".join(f"- {c[:200]}" for c in avoid[:12])
+            user += (
+                "\n\nA previous draft stated these things, which the section does not say. Leave "
+                f"them out and state only facts written in the section:\n{listed}"
+            )
         allowed = set(batch)
 
         def parse(raw: Any) -> list[FormatRow]:
@@ -499,5 +565,8 @@ def summarize(results: Sequence[SectionResult]) -> dict[str, Any]:
         "completion_tokens": sum(c["completion_tokens"] for c in calls),
         "models": sorted({c["model"] for c in calls}),
         "grounding_mean": round(sum(scores) / len(scores), 3) if scores else None,
+        "checked": sum(r.checked for r in results),
+        "regenerated": sum(r.regenerated for r in results),
+        "flagged": sum(r.flagged for r in results),
         "first_section_seconds": first.seconds if first else None,
     }

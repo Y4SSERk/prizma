@@ -47,7 +47,7 @@ async def _formats(
 ) -> dict[tuple[int, str, str], dict[str, Any]]:
     """(section ord, intelligence, level) -> cached content, for the current prompt version."""
     wanted = {
-        format_key(s.text_hash, i, lv, PROMPTS.version): (s.ord, i, lv)
+        format_key(s.cache_hash, i, lv, PROMPTS.version): (s, i, lv)
         for s in sections
         for i in intelligences
         for lv in levels
@@ -55,11 +55,32 @@ async def _formats(
     if not wanted:
         return {}
     rows = await session.execute(
-        select(AdaptedOutput.cache_key, AdaptedOutput.content).where(
-            AdaptedOutput.cache_key.in_(list(wanted))
-        )
+        select(
+            AdaptedOutput.cache_key,
+            AdaptedOutput.content,
+            AdaptedOutput.faithfulness,
+            AdaptedOutput.flagged,
+        ).where(AdaptedOutput.cache_key.in_(list(wanted)))
     )
-    return {wanted[key]: content for key, content in rows}
+    formats = {}
+    for key, content, faithfulness, flagged in rows:
+        section, intelligence, level = wanted[key]
+        formats[section.ord, intelligence, level] = {
+            **content,
+            "source_chunks": _own_chunks(content, section),
+            "faithfulness": faithfulness,
+            "flagged": flagged,
+        }
+    return formats
+
+
+def _own_chunks(content: dict[str, Any], section: Section) -> list[int]:
+    """A cached format may come from another course, where the same text had other chunk numbers:
+    positions within the section are what the two have in common."""
+    ords = section.chunk_ords
+    if "source_index" in content:
+        return [ords[i] for i in content["source_index"] if i < len(ords)] or list(ords)
+    return [o for o in content["source_chunks"] if o in ords] or list(ords)
 
 
 async def _active_job(session, course_id: uuid.UUID, level: str) -> Job | None:

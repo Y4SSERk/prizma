@@ -9,6 +9,8 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import (
+    REAL,
+    Boolean,
     CheckConstraint,
     DateTime,
     Float,
@@ -21,6 +23,7 @@ from sqlalchemy import (
     Text,
     UniqueConstraint,
     Uuid,
+    false,
     func,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
@@ -95,7 +98,12 @@ class CourseFile(Base):
 
 class Chunk(Base):
     __tablename__ = "chunks"
-    __table_args__ = (UniqueConstraint("course_id", "ord", name="uq_chunks_course_id_ord"),)
+    __table_args__ = (
+        UniqueConstraint("course_id", "ord", name="uq_chunks_course_id_ord"),
+        CheckConstraint(
+            "dikw_level IN ('data', 'information', 'knowledge', 'wisdom')", name="dikw_level"
+        ),
+    )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     course_id: Mapped[uuid.UUID] = mapped_column(
@@ -109,6 +117,10 @@ class Chunk(Base):
     token_estimate: Mapped[int] = mapped_column(Integer)
     # Cache key component for generated formats (week 3).
     chunk_hash: Mapped[str] = mapped_column(String(64), index=True)
+    # Filled through inference-service; NULL while it is unavailable.
+    embedding: Mapped[list[float] | None] = mapped_column(ARRAY(REAL), nullable=True)
+    embedder: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    dikw_level: Mapped[str | None] = mapped_column(String(16), nullable=True)
 
 
 class Concept(Base):
@@ -192,6 +204,12 @@ class Section(Base):
     token_estimate: Mapped[int] = mapped_column(Integer)
     # sha256 of the member chunk hashes: identical text in any course maps to the same cache rows.
     text_hash: Mapped[str] = mapped_column(String(64), index=True)
+    # Hash of a nearly identical section whose formats are reused (cosine >= 0.97).
+    reuse_hash: Mapped[str | None] = mapped_column(String(64), nullable=True)
+
+    @property
+    def cache_hash(self) -> str:
+        return self.reuse_hash or self.text_hash
 
 
 class AdaptedOutput(Base):
@@ -212,6 +230,10 @@ class AdaptedOutput(Base):
     prompt_version: Mapped[str] = mapped_column(String(16))
     content: Mapped[dict[str, Any]] = mapped_column(JSONB)
     model: Mapped[str] = mapped_column(String(64))
+    # Share of factual sentences supported by the section; NULL when unchecked or not factual.
+    faithfulness: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # Still under the threshold after one regeneration: shown with a warning.
+    flagged: Mapped[bool] = mapped_column(Boolean, server_default=false(), default=False)
     created_at: Mapped[datetime] = _ts(server_default=func.now())
 
 

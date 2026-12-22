@@ -75,6 +75,9 @@ class FormatOut(BaseModel):
     title: str
     blocks: list[dict[str, Any]]
     source_chunks: list[int]
+    # Share of factual sentences the section supports; null when unchecked or not factual.
+    faithfulness: float | None = None
+    flagged: bool = False  # too many unsupported sentences: show a warning
 
 
 class SectionRef(BaseModel):

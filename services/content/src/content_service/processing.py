@@ -15,6 +15,8 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from content_service import jobqueue
+from content_service.annotate import annotate_course
+from content_service.inference import InferenceClient
 from content_service.models import (
     Chunk,
     Concept,
@@ -182,7 +184,7 @@ async def load_sections(
             page_start=r.page_start,
             page_end=r.page_end,
             token_estimate=r.token_estimate,
-            text_hash=r.text_hash,
+            text_hash=r.cache_hash,
         )
         for r in rows
     ]
@@ -202,8 +204,10 @@ async def generate_formats(
     generator: Any,
     course_id: uuid.UUID,
     levels: list[str],
+    inference: InferenceClient | None = None,
 ) -> dict[str, Any]:
     start = time.perf_counter()
+    annotations = await annotate_course(sessionmaker, inference, course_id)
     async with sessionmaker() as session:
         course, sections, concepts = await load_sections(session, course_id)
     if not sections:
@@ -222,6 +226,7 @@ async def generate_formats(
         "levels": levels,
         "intelligences": list(course.top_intelligences),
         **summarize(results),
+        **annotations,
         "seconds": round(time.perf_counter() - start, 2),
     }
     log.info("formats generated", extra={"course_id": str(course_id), **summary})
