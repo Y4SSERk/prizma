@@ -1,0 +1,19 @@
+stages:
+  prepare:
+    cmd: python -m prizma_ml.corpus prepare
+    deps: [corpus.json, corpus, src/prizma_ml/corpus.py, src/prizma_ml/schemas.py]
+    params: [seed, sample]
+    outs: [build/chunks.jsonl]
+  dataset:
+    cmd: python -m prizma_ml.dataset
+    deps: [build/chunks.jsonl, labels/dikw.csv, src/prizma_ml/dataset.py, src/prizma_ml/schemas.py]
+    params: [seed, split]
+    outs: [build/dataset.jsonl]
+  train:
+    cmd: python -m prizma_ml.train
+    deps: [build/dataset.jsonl, src/prizma_ml/train.py, src/prizma_ml/evaluate.py]
+    params: [seed, train]
+    outs: [build/bundle]
+    metrics:
+      - metrics.json:
+          cache: false
