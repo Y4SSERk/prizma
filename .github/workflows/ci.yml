@@ -65,6 +65,14 @@ jobs:
           context: ${{ matrix.context }}
           file: ${{ matrix.file }}
           push: false
+          load: true
           tags: prizma/${{ matrix.name }}:ci
           cache-from: type=gha,scope=${{ matrix.name }}
           cache-to: type=gha,mode=max,scope=${{ matrix.name }}
+      - name: Load the models in the image as its non-root user
+        if: matrix.name == 'inference'
+        run: >-
+          docker run --rm --read-only prizma/inference:ci python -c
+          "from pathlib import Path; from inference_service.onnx_models import Embedder, NliModel;
+          Embedder(Path('/models/embedder')).embed(['ok']);
+          NliModel(Path('/models/nli')).predict([('a', 'b')])"
