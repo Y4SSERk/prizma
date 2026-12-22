@@ -66,5 +66,16 @@ class ApiKeyOut(BaseModel):
     expires_at: datetime
 
 
+class ActiveKeyOut(BaseModel):
+    """What inference-service needs to check a key offline: never the key itself."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    name: str
+    key_hash: str
+    scopes: list[str]
+    expires_at: datetime
+
+
 class ApiKeyCreated(ApiKeyOut):
     key: str = Field(description="Shown once; only its SHA-256 hash is stored.")

@@ -37,6 +37,7 @@ class Role(enum.StrEnum):
 class ApiKeyScope(enum.StrEnum):
     PREDICT_READ = "predict:read"
     MODELS_ADMIN = "models:admin"
+    KEYS_READ = "keys:read"  # inference-service only: list the active key hashes
 
 
 class Base(DeclarativeBase):
