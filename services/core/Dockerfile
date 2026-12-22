@@ -15,6 +15,8 @@ COPY libs/prizma-common/pyproject.toml libs/prizma-common/
 COPY services/core/pyproject.toml services/core/
 COPY services/content/pyproject.toml services/content/
 COPY services/inference/pyproject.toml services/inference/
+COPY ml/pyproject.toml ml/
+COPY infra/mlflow/pyproject.toml infra/mlflow/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-install-workspace --package core-service
 # 2) Our code, installed non-editable so the runtime stage needs only the venv.

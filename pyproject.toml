@@ -13,19 +13,21 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "prizma-ml",
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
     "ruff>=0.9",
 ]
 
 [tool.uv.workspace]
-members = ["libs/prizma-common", "services/core", "services/content", "services/inference"]
+members = ["libs/prizma-common", "services/core", "services/content", "services/inference", "ml", "infra/mlflow"]
 
 [tool.uv.sources]
 prizma-common = { workspace = true }
 core-service = { workspace = true }
 content-service = { workspace = true }
 inference-service = { workspace = true }
+prizma-ml = { workspace = true }
 
 [tool.ruff]
 line-length = 100
@@ -40,11 +42,11 @@ ignore = ["RUF012"]
 "**/tests/**" = ["S101", "S105", "S106"]
 
 [tool.ruff.lint.isort]
-known-first-party = ["prizma_common", "core_service", "content_service", "inference_service"]
+known-first-party = ["prizma_common", "core_service", "content_service", "inference_service", "prizma_ml"]
 
 [tool.pytest.ini_options]
 addopts = "--import-mode=importlib -ra"
-testpaths = ["libs/prizma-common/tests", "services/core/tests", "services/content/tests", "services/inference/tests"]
+testpaths = ["libs/prizma-common/tests", "services/core/tests", "services/content/tests", "services/inference/tests", "ml/tests"]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
 markers = ["slow: calls a real LLM provider; run with PRIZMA_EXIT_GATE=1"]

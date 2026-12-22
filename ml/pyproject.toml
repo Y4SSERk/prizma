@@ -1,0 +1,25 @@
+[project]
+name = "prizma-ml"
+version = "0.1.0"
+description = "Prizma training pipelines (DVC stages, MLflow runs, promotion). Never in a service image."
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    # Same chunker and embedder as production: no training/serving skew.
+    "content-service",
+    "inference-service",
+    "dvc>=3.60",
+    "mlflow-skinny>=3.10",  # client only; the server image has the full package
+    "pandas>=2.2",
+    "pandera[pandas]>=0.24",
+    "pyyaml>=6",
+    "scikit-learn>=1.6",
+    "skl2onnx>=1.18",
+]
+
+[tool.uv.sources]
+content-service = { workspace = true }
+inference-service = { workspace = true }
+
+[build-system]
+requires = ["uv_build>=0.9,<0.13"]
+build-backend = "uv_build"

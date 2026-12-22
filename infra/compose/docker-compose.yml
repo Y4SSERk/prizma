@@ -113,7 +113,33 @@ services:
     environment:
       <<: *common-env
       SERVICE_NAME: inference
+      CORE_URL: http://core:8000
+      INFERENCE_CORE_API_KEY: ${INFERENCE_CORE_API_KEY:-}
+      # The ml profile is usually off: the last champion is then served from the volume.
+      MLFLOW_URL: http://mlflow:5000
+    volumes: [inference_data:/data]
     mem_limit: 448m
+
+  # Tracking + registry: `make ml-up`, only while training or promoting.
+  mlflow:
+    build:
+      context: ../..
+      dockerfile: infra/mlflow/Dockerfile
+    image: prizma/mlflow:dev
+    profiles: [ml]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-prizma}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-prizma}
+    ports:
+      - "127.0.0.1:${MLFLOW_PORT:-5000}:5000"  # this machine only: MLflow has no login
+    volumes: [mlflow_artifacts:/mlartifacts]
+    read_only: true
+    tmpfs: [/tmp]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 1g
+    networks: [backend]
 
   caddy:
     build:
@@ -144,5 +170,7 @@ networks:
 
 volumes:
   pgdata:
+  inference_data:
+  mlflow_artifacts:
   caddy_data:
   caddy_config:
