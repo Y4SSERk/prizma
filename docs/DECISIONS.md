@@ -72,6 +72,42 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
   (`json_validate_failed`); the 20b model then answers. Worth watching on the golden set.
 - `reasoning_effort: low` on gpt-oss cuts hidden reasoning tokens.
 
+## D8 · Inference reads MLflow over plain HTTP and keeps a local champion (week 4)
+
+- **Built:** no MLflow client in the inference image; four REST calls, then a checksum check. The
+  last champion stays on the `inference_data` volume, so the `ml` profile can be off.
+- **Why:** the MLflow client adds a large dependency tree to a 448 MB service.
+- MLflow's job execution is switched off: it started nine extra processes and ran out of its 1 GB
+  limit. Without it the server uses about 380 MB.
+- DVC pulls in celery and kombu as its own dependencies. They exist only in the training
+  environment, never in a service image, and nothing here uses them.
+
+## D9 · Faithfulness: supported claims, one regeneration (week 4)
+
+- **Spec:** NLI on factual sentences, a failed section is regenerated at most twice, then flagged.
+- **Built:** a claim counts as supported when a short passage of the section entails it or holds at
+  least 60% of its words. A format with two or more claims and under half supported is regenerated
+  **once**, told what to leave out, then flagged (`flagged`, `faithfulness` in the lesson API).
+- **Why:** every retry spends the free daily quota. Measured on 90 claims of the golden formats:
+  about 60% supported, against 18% for the same claims compared with a different section, so the
+  check is a useful signal but not proof. The NLI "contradiction" label was often wrong and is
+  not used.
+- **Open:** the spec's 95% pass rate is not measured yet on the golden set.
+
+## D10 · Near-duplicates: same owner, same numbers and negations (week 4)
+
+- **Spec:** chunks with cosine >= 0.97 reuse cached output.
+- **Built:** a section is reused when all its chunks match pairwise at >= 0.97 **and** contain the
+  same numbers and negations, within one owner's courses only. This completes D6.
+- **Why:** embeddings hardly move when "40" becomes "70" or a "not" appears, and text from another
+  user's private PDF must not leak through a near match.
+
+## D11 · Embedding speed on the development laptop (week 4)
+
+- **Target:** 32 chunks in 500 ms. **Measured:** about 3.6 s for 32 full-length chunks (i5-8365U).
+- Long chunks are embedded in 256-token windows and averaged. Embeddings are computed once per chunk
+  in the worker, so this adds a few seconds per lesson and no user request waits for it.
+
 ## Open: week 3 targets need revisiting
 
 - The Groq free tier is capped (100 requests and about 200K tokens per day per model, 8K tokens
