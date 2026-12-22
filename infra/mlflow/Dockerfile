@@ -17,7 +17,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --package prizma-mlflow-server
 
 FROM python:3.11-slim
-ENV PATH=/app/.venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp
+# Job execution (GenAI scorers) would start 9 more processes, about 1.3 GB, for nothing here.
+ENV PATH=/app/.venv/bin:$PATH PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HOME=/tmp \
+    MLFLOW_SERVER_ENABLE_JOB_EXECUTION=false MLFLOW_DISABLE_TELEMETRY=true
 RUN useradd --system --uid 10001 --no-create-home app && mkdir /mlartifacts && chown app /mlartifacts
 COPY --from=builder /app/.venv /app/.venv
 COPY infra/mlflow/start.py /app/start.py

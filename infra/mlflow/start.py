@@ -21,7 +21,7 @@ def main() -> None:
     user, password = quote(env["POSTGRES_USER"], safe=""), quote(env["POSTGRES_PASSWORD"], safe="")
     # Through the environment, not argv: the password must not show up in `ps`.
     env["MLFLOW_BACKEND_STORE_URI"] = (
-        f"postgresql://{user}:{password}@postgres:5432/{env['POSTGRES_DB']}"
+        f"postgresql+psycopg2://{user}:{password}@postgres:5432/{env['POSTGRES_DB']}"
         "?options=-csearch_path%3Dmlflow"
     )
     args = [
