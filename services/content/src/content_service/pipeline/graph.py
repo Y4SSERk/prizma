@@ -1,7 +1,7 @@
 """Lesson pipeline I as a LangGraph graph: parse -> chunk -> analyze -> refine.
 
-CPU steps run in a thread so the worker's event loop stays responsive. Week 3 extends this
-graph with per-level format generation (fan-out with ``Send``).
+CPU steps run in a thread so the worker's event loop stays responsive. Format
+generation runs as its own job and graph (``pipeline/generate.py``).
 """
 
 import asyncio
@@ -12,6 +12,7 @@ from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+from content_service.cache import Cache, CachedResponse, sha256_hex
 from content_service.pipeline.analysis import Candidate, extract_candidates
 from content_service.pipeline.chunking import ChunkData, build_chunks, to_blocks
 from content_service.pipeline.llm import LLMClient, LLMUnavailable
@@ -68,7 +69,7 @@ async def analyze(state: PipelineState) -> PipelineState:
     return {"candidates": cands, "timings": _timed(state, "analyze", start)}
 
 
-def make_refine(llm: LLMClient | None):
+def make_refine(llm: LLMClient | None, cache: Cache | None = None):
     async def refine(state: PipelineState) -> PipelineState:
         start = time.perf_counter()
         cands = state["candidates"]
@@ -79,11 +80,17 @@ def make_refine(llm: LLMClient | None):
             def parse(raw: object) -> list[FinalConcept]:
                 return validate_refinement(LLMConcepts.model_validate(raw), cands)
 
-            # Primary (fast hosted model): names, grounded definitions and prerequisites.
-            # Fallback (slow local model): ids and prerequisites only, ~10x less output;
+            # Hosted models: names, grounded definitions and prerequisites.
+            # Local fallback (slow): ids and prerequisites only, ~10x less output;
             # names and definitions then come from the document's own sentences.
             attempts = [
-                ({"primary"}, system_prompt(), "course_concepts", RESPONSE_SCHEMA, 4096),
+                (
+                    {"primary", "secondary"},
+                    system_prompt(),
+                    "course_concepts",
+                    RESPONSE_SCHEMA,
+                    4096,
+                ),
                 (
                     {"fallback"},
                     system_prompt(MAX_CONCEPTS_COMPACT, compact=True),
@@ -92,14 +99,47 @@ def make_refine(llm: LLMClient | None):
                     1024,
                 ),
             ]
-            for only, prompt, name, schema, max_tokens in attempts:
+            keys = [sha256_hex(PROMPT_VERSION, a[2], a[1], digest) for a in attempts]
+
+            # Same digest as an earlier upload (same PDF text): reuse, 0 tokens.
+            if cache is not None:
+                for key in keys:
+                    hit = await cache.get_response(key)
+                    if hit is None:
+                        continue
+                    try:
+                        concepts = parse(hit.response)
+                    except ValueError:
+                        continue
+                    if concepts:
+                        return {
+                            "concepts": concepts,
+                            "concept_source": hit.endpoint,
+                            "llm": {
+                                "endpoint": hit.endpoint,
+                                "model": hit.model,
+                                "cache_hit": True,
+                                "prompt_tokens": 0,
+                                "completion_tokens": 0,
+                                "prompt_version": PROMPT_VERSION,
+                            },
+                            "timings": _timed(state, "refine", start),
+                        }
+
+            for (only, prompt, name, schema, max_tokens), key in zip(attempts, keys, strict=True):
+                raw_box: list[object] = []
+
+                def keep_raw(raw: object, box: list[object] = raw_box) -> list[FinalConcept]:
+                    box.append(raw)
+                    return parse(raw)
+
                 try:
                     concepts, call = await llm.structured(
                         system=prompt,
                         user=digest,
                         schema_name=name,
                         schema=schema,
-                        parse=parse,
+                        parse=keep_raw,
                         max_tokens=max_tokens,
                         only=only,
                     )
@@ -109,6 +149,10 @@ def make_refine(llm: LLMClient | None):
                     )
                     continue
                 if concepts:
+                    if cache is not None:
+                        await cache.put_response(
+                            key, CachedResponse(call.endpoint, call.model, raw_box[-1])
+                        )
                     return {
                         "concepts": concepts,
                         "concept_source": call.endpoint,
@@ -126,12 +170,12 @@ def make_refine(llm: LLMClient | None):
     return refine
 
 
-def build_graph(llm: LLMClient | None):
+def build_graph(llm: LLMClient | None, cache: Cache | None = None):
     graph = StateGraph(PipelineState)
     graph.add_node("parse", parse)
     graph.add_node("chunk", chunk)
     graph.add_node("analyze", analyze)
-    graph.add_node("refine", make_refine(llm))
+    graph.add_node("refine", make_refine(llm, cache))
     graph.add_edge(START, "parse")
     graph.add_edge("parse", "chunk")
     graph.add_edge("chunk", "analyze")

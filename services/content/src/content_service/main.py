@@ -5,7 +5,7 @@ from fastapi import FastAPI
 
 from content_service.config import ContentSettings, get_settings
 from content_service.db import make_engine, make_sessionmaker
-from content_service.routers import courses, jobs, ops
+from content_service.routers import courses, jobs, lessons, ops
 from prizma_common.auth import JWKSKeyProvider, JWTVerifier
 from prizma_common.http import make_http_client
 from prizma_common.logging import configure_logging
@@ -40,6 +40,6 @@ def create_app(
     if verifier is not None:
         app.state.jwt_verifier = verifier
     instrument_app(app, settings.service_name)
-    for router in (ops.router, courses.router, jobs.router):
+    for router in (ops.router, courses.router, lessons.router, jobs.router):
         app.include_router(router)
     return app

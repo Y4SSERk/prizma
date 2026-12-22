@@ -165,3 +165,63 @@ class Job(Base):
     created_at: Mapped[datetime] = _ts(server_default=func.now())
     updated_at: Mapped[datetime] = _ts(server_default=func.now(), onupdate=func.now())
     finished_at: Mapped[datetime | None] = _ts(nullable=True)
+
+
+class DikwLevel(enum.StrEnum):
+    DATA = "data"
+    INFORMATION = "information"
+    KNOWLEDGE = "knowledge"
+    WISDOM = "wisdom"
+
+
+class Section(Base):
+    """A unit of generation: consecutive chunks under one heading (~1.5k tokens)."""
+
+    __tablename__ = "sections"
+    __table_args__ = (UniqueConstraint("course_id", "ord"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    course_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("courses.id", ondelete="CASCADE"), index=True
+    )
+    ord: Mapped[int] = mapped_column(Integer)
+    heading: Mapped[str | None] = mapped_column(String(300), nullable=True)
+    chunk_ords: Mapped[list[int]] = mapped_column(ARRAY(Integer))
+    page_start: Mapped[int] = mapped_column(Integer)
+    page_end: Mapped[int] = mapped_column(Integer)
+    token_estimate: Mapped[int] = mapped_column(Integer)
+    # sha256 of the member chunk hashes: identical text in any course maps to the same cache rows.
+    text_hash: Mapped[str] = mapped_column(String(64), index=True)
+
+
+class AdaptedOutput(Base):
+    """Format cache (spec F09, section 9): one row per (section text, intelligence, level,
+    prompt version). Shared across courses, so a re-upload costs no LLM tokens."""
+
+    __tablename__ = "adapted_outputs"
+    __table_args__ = (
+        CheckConstraint(
+            "dikw_level IN ('data', 'information', 'knowledge', 'wisdom')", name="dikw_level"
+        ),
+    )
+
+    cache_key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    text_hash: Mapped[str] = mapped_column(String(64), index=True)
+    intelligence: Mapped[str] = mapped_column(String(32))
+    dikw_level: Mapped[str] = mapped_column(String(16))
+    prompt_version: Mapped[str] = mapped_column(String(16))
+    content: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    model: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = _ts(server_default=func.now())
+
+
+class LLMCacheEntry(Base):
+    """Validated-later raw LLM answers keyed by prompt hash (concept extraction)."""
+
+    __tablename__ = "llm_cache"
+
+    key: Mapped[str] = mapped_column(String(64), primary_key=True)
+    endpoint: Mapped[str] = mapped_column(String(16))
+    model: Mapped[str] = mapped_column(String(64))
+    response: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    created_at: Mapped[datetime] = _ts(server_default=func.now())

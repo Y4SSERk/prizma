@@ -68,3 +68,49 @@ class JobOut(BaseModel):
     result: dict[str, Any] | None
     created_at: datetime
     finished_at: datetime | None
+
+
+class FormatOut(BaseModel):
+    intelligence: str
+    title: str
+    blocks: list[dict[str, Any]]
+    source_chunks: list[int]
+
+
+class SectionRef(BaseModel):
+    ord: int
+    heading: str | None
+    page_start: int
+    page_end: int
+
+
+class SectionLevelOut(SectionRef):
+    formats: list[FormatOut]
+
+
+class LevelProgress(BaseModel):
+    ready_sections: int
+    total_sections: int
+    job_id: uuid.UUID | None
+
+
+class LessonOverview(BaseModel):
+    course_id: uuid.UUID
+    title: str
+    status: str
+    intelligences: list[str]
+    sections: list[SectionRef]
+    levels: dict[str, LevelProgress]
+
+
+class LevelOut(BaseModel):
+    course_id: uuid.UUID
+    level: str
+    # complete: every section has its formats; generating: a job is filling the rest;
+    # pending: the course is still being analysed.
+    status: str
+    intelligences: list[str]
+    ready_sections: int
+    total_sections: int
+    job_id: uuid.UUID | None
+    sections: list[SectionLevelOut]
