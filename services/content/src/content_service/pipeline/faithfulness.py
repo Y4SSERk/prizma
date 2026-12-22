@@ -16,10 +16,11 @@ from content_service.pipeline.refine import content_words
 
 FACTUAL_KINDS = {"paragraph", "bullets", "table"}
 CLAIM_SPLIT = re.compile(r"(?<=[.!?])\s+(?=[A-Z0-9\"'(])")
-SOURCE_SPLIT = re.compile(r"[•●▪]|(?<=[.!?:;])\s+|\s[\u2013-]\s")
+SOURCE_SPLIT = re.compile(r"[•●▪]|(?<=[.!?:;])(?<!e\.g\.)(?<!i\.e\.)\s+|\s[\u2013-]\s")
 NOT_A_CLAIM = re.compile(
     r"\?\s*$|\b(you|your|we|our|us|let's|imagine|picture|think of)\b"
-    r"|^(the|this|each|every) (map|diagram|table|chart|arrows?|nodes?|list|timeline)\b",
+    r"|\b(arrows?|nodes?|flowchart|diagram|mind ?map)\b"
+    r"|^(the|this|each|every) (map|table|chart|list|timeline|row|column)\b",
     re.IGNORECASE,
 )
 MIN_CLAIM_WORDS = 5
@@ -28,6 +29,7 @@ FRAGMENT_WORDS = 45
 CANDIDATES = 3
 ENTAILED = 0.5
 COVERED = 0.6
+MIN_CLAIMS = 2  # one sentence is too little evidence to reject a whole format
 MIN_SUPPORTED = 0.5  # share of supported claims under which a format is regenerated
 
 
@@ -39,10 +41,11 @@ class Nli(Protocol):
 class Verdict:
     score: float | None = None  # share of supported claims; None when nothing is factual
     unsupported: list[str] = field(default_factory=list)
+    claims: int = 0
 
     @property
     def ok(self) -> bool:
-        return self.score is None or self.score >= MIN_SUPPORTED
+        return self.score is None or self.claims < MIN_CLAIMS or self.score >= MIN_SUPPORTED
 
 
 def claims(content: dict[str, Any]) -> list[str]:
@@ -106,5 +109,5 @@ async def check(nli: Nli, contents: Sequence[dict[str, Any]], text: str) -> list
     for group in per_format:
         bad = [c for c in group if not supported[c]]
         score = round(1 - len(bad) / len(group), 3) if group else None
-        verdicts.append(Verdict(score, bad))
+        verdicts.append(Verdict(score, bad, len(group)))
     return verdicts

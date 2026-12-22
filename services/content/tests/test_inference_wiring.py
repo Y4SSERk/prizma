@@ -221,6 +221,7 @@ def test_claims_keep_only_factual_sentences():
         ("table", "", ("Term | Meaning", "ATP | a molecule that stores energy")),
         ("dialogue", "", ("Leaf: Oxygen is made of sunlight and joy.",)),
         ("paragraph", "The map shows five parts of the process.", ()),
+        ("paragraph", "Read the arrows as cause and effect links here.", ()),
     )
     assert faithfulness.claims(content) == [
         "Chlorophyll absorbs mostly blue light.",
@@ -232,12 +233,22 @@ def test_claims_keep_only_factual_sentences():
 async def test_check_scores_each_format(service):
     source = "Chlorophyll absorbs mostly blue and red light. Oxygen is released as a by-product."
     good = fmt(("paragraph", "Chlorophyll absorbs mostly blue light.", ()))
-    invented = fmt(("paragraph", "Quasars emit strong radio bursts across galaxies.", ()))
+    quasars = "Quasars emit strong radio bursts across galaxies."
+    invented = fmt(("bullets", "", (quasars, "Pulsars rotate very quickly near black holes.")))
+    single = fmt(("paragraph", quasars, ()))
     nothing = fmt(("activity", "", ("Draw a leaf.",)))
     service.entail = 0.1
-    verdicts = await faithfulness.check(service.client(), [good, invented, nothing], source)
-    assert [(v.score, v.ok) for v in verdicts] == [(1.0, True), (0.0, False), (None, True)]
-    assert verdicts[1].unsupported == ["Quasars emit strong radio bursts across galaxies."]
+    verdicts = await faithfulness.check(service.client(), [good, invented, nothing, single], source)
+    assert [(v.score, v.ok) for v in verdicts] == [
+        (1.0, True),
+        (0.0, False),
+        (None, True),
+        (0.0, True),  # recorded, but one sentence does not reject a format
+    ]
+    assert verdicts[1].unsupported[0] == quasars
+    assert faithfulness.fragments("Study the way things are (e.g. eBay auctions).") == [
+        "Study the way things are (e.g. eBay auctions)."
+    ]
 
 
 class Rewriting:
@@ -252,7 +263,7 @@ class Rewriting:
         rows, call = await self.http.structured(user=user, parse=parse, **kw)
         if len(self.prompts) == 1 or not self.improves:
             for r in rows:
-                text = "Quasars emit strong radio bursts across distant galaxies."
+                text = "Quasars emit strong radio bursts. Pulsars rotate quickly near black holes."
                 r.content["blocks"] = fmt(("paragraph", text, ()))["blocks"]
         return rows, call
 
