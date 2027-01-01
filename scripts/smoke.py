@@ -59,9 +59,10 @@ RENEW_AFTER = 600.0  # seconds; access tokens live 15 minutes, a long PDF takes 
 
 
 class Smoke:
-    def __init__(self, client: httpx.Client, timeout: float) -> None:
+    def __init__(self, client: httpx.Client, timeout: float, reading: float = 0) -> None:
         self.client = client
         self.timeout = timeout
+        self.reading = reading
         self.report: dict[str, Any] = {"checks": {}}
         # First token of an account -> its current token, refresh cookie and age.
         self.sessions: dict[str, tuple[str, httpx.Cookies, float]] = {}
@@ -117,7 +118,8 @@ class Smoke:
         found = job.get("result") or {}
         calls = [found, found.get("llm") or {}]
         return {
-            k: sum(c.get(k) or 0 for c in calls) for k in ("prompt_tokens", "completion_tokens")
+            k: sum(c.get(k) or 0 for c in calls)
+            for k in ("prompt_tokens", "cached_tokens", "completion_tokens")
         }
 
     def master(self, course: str, level: str, who: str) -> tuple[str | None, int, float]:
@@ -184,7 +186,9 @@ class Smoke:
             self.check("formats follow the MI profile", lesson["intelligences"] == top, top)
             self.refusals(student, teacher, course)
 
+            time.sleep(self.reading)
             _, tries, _ = self.master(course, "data", student)
+            time.sleep(self.reading)
             opened, more, mastery = self.master(course, "information", student)
             self.report["quiz_rounds"] = {"data": tries, "information": more}
             self.check("mastery opens the next level", opened == "knowledge", mastery)
@@ -222,18 +226,27 @@ class Smoke:
                 self.check("account erased", gone.status_code == 204, gone.text[:200])
 
     def costs(self, student: str, made: dict[str, str], pdf: bytes) -> None:
-        """Tokens of the whole lesson (Data + Information), then of the same PDF again."""
+        """Read every section (Data + Information) one after the other, then the same PDF again."""
 
         def whole(made: dict[str, str]) -> dict[str, int]:
             job, _ = self.wait(f"/content/jobs/{made['job_id']}", student, _finished)
-            follow = job["result"]["generate_job_id"]
-            formats, seconds = self.wait(f"/content/jobs/{follow}", student, _finished, 3)
-            parts = [self.spent(job), self.spent(formats)]
-            self.report.setdefault("lesson_seconds", []).append(round(seconds, 1))
+            path = f"/content/lessons/{made['course_id']}/levels/data"
+            jobs, waits = {job["result"]["generate_job_id"]}, []
+            for n in range(self.get(path, student)["total_sections"]):
+
+                def readable(level: dict[str, Any], n: int = n) -> bool:
+                    jobs.update(level["job_ids"])
+                    return len(level["sections"][n]["formats"]) == 3
+
+                waits.append(round(self.wait(f"{path}?section={n}", student, readable)[1], 1))
+            done = [self.wait(f"/content/jobs/{j}", student, _finished)[0] for j in jobs]
+            parts = [self.spent(job), *map(self.spent, done)]
+            self.report.setdefault("section_wait_seconds", []).append(waits)
             return {k: sum(p[k] for p in parts) for k in parts[0]}
 
         self.report["tokens"] = spent = whole(made)
-        total = sum(spent.values())
+        # The provider does not count the prompt prefix it has cached toward the quota.
+        total = spent["prompt_tokens"] + spent["completion_tokens"] - spent["cached_tokens"]
         self.check("lesson within 35k tokens", total <= 35_000, total)
         again = whole(self.upload(student, pdf))
         self.check("the same PDF again costs 0 tokens", sum(again.values()) == 0, again)
@@ -250,13 +263,19 @@ def main() -> int:
     parser.add_argument("--pdf", type=Path, help="default: a one-page PDF made here")
     parser.add_argument("--quick", action="store_true", help="skip the token and cache checks")
     parser.add_argument("--timeout", type=float, default=600)
+    parser.add_argument(
+        "--reading",
+        type=float,
+        default=0,
+        help="seconds spent on a level before its quiz; a free LLM's quota is per minute",
+    )
     args = parser.parse_args()
     verify: Any = True
     if args.url.startswith("https"):
         verify = ssl.create_default_context(cafile=args.ca)
     pdf = args.pdf.read_bytes() if args.pdf else one_page_pdf(QUICK_LINES)
     with httpx.Client(base_url=args.url, verify=verify, timeout=30) as client:
-        smoke = Smoke(client, args.timeout)
+        smoke = Smoke(client, args.timeout, args.reading)
         try:
             smoke.run(pdf, full=not args.quick)
         except (httpx.HTTPError, TimeoutError, KeyError) as exc:
