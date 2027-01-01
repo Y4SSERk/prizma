@@ -1,0 +1,38 @@
+# The 4 alerts of the spec (section 8). They show in Grafana, on the ML quality and Services
+# dashboards and under Alerting.
+groups:
+  - name: services
+    rules:
+      - alert: HighErrorRate
+        expr: >
+          sum by (service) (rate(http_requests_total{status=~"5.."}[5m]))
+          / sum by (service) (rate(http_requests_total[5m])) > 0.05
+        for: 5m
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.service }}: {{ $value | humanizePercentage }} of requests fail"
+      - alert: SlowRequests
+        # Batch calls made by the worker and uploads are long on purpose: no user waits for a page.
+        expr: >
+          histogram_quantile(0.95, sum by (service, le) (
+            rate(http_request_duration_seconds_bucket{route!~"/embed|/predict/nli|/courses"}[5m])
+          )) > 0.5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.service }}: p95 latency is {{ $value | humanizeDuration }}"
+  - name: ml
+    rules:
+      - alert: DataDrift
+        # embedding_shift is a cosine distance, not a PSI.
+        expr: max by (model, feature) (prizma_drift_score{feature!="embedding_shift"}) > 0.2
+        labels: { severity: warning }
+        annotations:
+          summary: "{{ $labels.model }}: {{ $labels.feature }} drifted (PSI {{ $value | humanize }})"
+          action: "Read the report, then: make retrain MODEL={{ $labels.model }}"
+      - alert: DelayedMetricDrop
+        expr: max by (model) (prizma_delayed_metric{metric="drop"}) > 0.05
+        labels: { severity: critical }
+        annotations:
+          summary: "{{ $labels.model }}: {{ $value | humanize }} below its test score on late labels"
+          action: "make retrain MODEL={{ $labels.model }}, or make rollback MODEL={{ $labels.model }}"
