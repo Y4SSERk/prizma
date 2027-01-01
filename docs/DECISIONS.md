@@ -222,7 +222,7 @@ a mock LLM: it shows what our own code costs, not what a learner waits with a re
 | CI on every PR in < 5 min, CD to kind | kind smoke test passes on the laptop. The workflows have not run on GitHub yet | **Not measured** |
 | `app` profile <= 1.5 GB RAM | About 0.75 GB | Yes |
 | <= 35K tokens per 30-page lesson | 34 pages, 8 of 10 sections, 3 levels on the first ones: about 105K, 35K of it cached prompt. The run rewrote far more formats than the rule does now; not measured since | **No** |
-| >= 95% NLI pass rate on the golden set | Not run on the golden set: no quota left | **Not measured** |
+| >= 95% NLI pass rate on the golden set | 22 of 24 formats (92%) on the first 2 of 9 golden PDFs; the quota ended there | **Not yet** |
 
 `scripts/smoke.py` compares the 35K target with the tokens the provider did not serve from its
 cache, and prints both figures; the 105K above counts everything.
@@ -231,7 +231,13 @@ cache, and prints both figures; the 105K above counts everything.
 an indication only): 1.6 to 2.5 blocks per format, about 70% more text, and 47% to 10% of formats
 with a single block. Share of claims the NLI model finds in the source: Data 0.93 to 0.87,
 Information 0.77 to 0.76, Knowledge 0.55 (not scored before). `gpt-oss-20b` scores lower than
-`gpt-oss-120b`. The golden set has not been run on the new prompt: no quota left.
+`gpt-oss-120b`.
+
+**Same sections, old and new prompt** (2 golden PDFs, 24 formats each): 47 to 75 words, 1.9 to 2.2
+blocks, 49 to 96 factual claims, of which the NLI model supports 67% and 70%. 6 and 7 formats have a
+single block, and 75 words is still under the 100 the prompt asks for. Golden score: photosynthesis
+80.0 to 81.0, water cycle 79.2 to 74.4, which is more than the 2 points allowed. The baseline is
+unchanged, so the nightly golden test will report it until the prompt or the baseline is reviewed.
 
 Test coverage of the services and the shared library: 88% (gate: 70%).
 
