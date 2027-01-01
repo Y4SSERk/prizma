@@ -8,7 +8,7 @@ IN_AIRFLOW := MSYS_NO_PATHCONV=1 $(ML) exec -T airflow /opt/prizma/.venv/bin/pyt
 TEST_DB := prizma-test-db
 MODEL ?= dikw
 
-.PHONY: help install env keys up down logs ps admin service-keys models ca smoke web-dev web-test \
+.PHONY: help install env keys up down logs ps admin service-keys models ca smoke gate-classroom web-dev web-test \
 	ml-up ml-down corpus suggest accept label kappa kt-data train register retrain promote rollback \
 	alpha monitor simulate-drift simulate-normal monitoring-up monitoring-down \
 	k8s-up k8s-smoke k8s-down test test-db test-db-stop lint format
@@ -51,6 +51,9 @@ ca:                 ## Save Caddy's local CA, so scripts and the dev server can 
 
 smoke: ca           ## End-to-end check of the running stack: make smoke PDF=course.pdf
 	uv run python scripts/smoke.py $(if $(PDF),--pdf $(PDF))
+
+gate-classroom:     ## Weeks 10-11 gate: a class of 30, its groups, an exam, the dashboard (stack must be up)
+	MSYS_NO_PATHCONV=1 $(COMPOSE) run --rm --no-deps -T -v "$(CURDIR)/scripts:/gate:ro" content python /gate/classroom_gate.py
 
 web-dev: ca         ## Frontend with hot reload on http://localhost:5173 (stack must be up)
 	npm --prefix frontend install
