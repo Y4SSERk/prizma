@@ -16,6 +16,7 @@ from content_service.pipeline.analysis import (
     STOPWORDS,
     Candidate,
     heuristic_prerequisites,
+    is_long,
     normalize,
 )
 
@@ -164,11 +165,11 @@ def system_prompt(max_concepts: int = MAX_CONCEPTS, *, compact: bool = False) ->
 
 # --- validation --------------------------------------------------------------------------------
 
-_WORD = re.compile(r"[a-z][a-z'\-]+")
+_WORD = re.compile(r"[^\W\d_](?:[^\W\d_]|['\-\u064b-\u0652\u0900-\u0963])+")
 
 
 def content_words(text: str) -> set[str]:
-    return {normalize(w) for w in _WORD.findall(text.lower()) if w not in STOPWORDS and len(w) > 3}
+    return {normalize(w) for w in _WORD.findall(text.lower()) if w not in STOPWORDS and is_long(w)}
 
 
 def is_grounded(claim: str, sources: list[str], threshold: float = GROUNDING_THRESHOLD) -> bool:

@@ -1,4 +1,5 @@
-"""Concept candidates without an LLM: key phrases, definitions and first mentions (English).
+# ruff: noqa: RUF001 (letters of other alphabets are meant here)
+"""Concept candidates without an LLM: key phrases, definitions and first mentions.
 
 Fast (about 1 s for 30 pages), deterministic and free. Its output is either the final result
 (degraded mode) or a compact digest the LLM refines, which keeps each PDF to one small LLM call.
@@ -9,6 +10,7 @@ import re
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 
+from content_service.pipeline import language as lang
 from content_service.pipeline.chunking import ChunkData, split_sentences
 
 
@@ -61,11 +63,19 @@ GENERIC = frozenset(
         works study studies text book course process processes stage stages series role roles
         factor factors effect effects method methods approach approaches aspect aspects feature
         features property properties
+        video videos slide slides sheet sheets worksheet worksheets handout handouts website
+        classroom teacher teachers copyright materials complete demonstration match
         """
     )
 )
 
-_TOKEN = re.compile(r"[A-Za-z][A-Za-z'\-]*[A-Za-z]|[A-Za-z]|\d+(?:\.\d+)?|[^\sA-Za-z\d]")
+# Letters of any alphabet, with the vowel signs that Arabic and the Indian scripts write apart.
+_L = r"(?:[^\W\d_]|[\u0300-\u036f\u05b0-\u05c7\u064b-\u0652\u0900-\u0963\u0e31-\u0e4e])"
+_TOKEN = re.compile(rf"{_L}(?:{_L}|['\-])*{_L}|{_L}|\d+(?:\.\d+)?|[^\s\w]|_")
+# Chinese and Japanese have no spaces: their phrases are cut at grammar words.
+_NO_SPACES = re.compile(r"[\u3400-\u9fff\u30a0-\u30ff]")
+_CUT = re.compile(r"[的是在将从并为和了与被把由于中到其有这也都对及或而它们个种所以\u3040-\u309f]+")
+_ELISION = re.compile(r"\b(?:[cdjlmnst]|qu|dell|all|nell|sull|un)['’]", re.IGNORECASE)
 _HEADING_NUMBER = re.compile(r"^(chapter\s+\d+[:.]?|\d+(\.\d+){0,3}\.?)\s*", re.IGNORECASE)
 _DEFINITION = re.compile(
     r"^(?:(?:an?|the)\s+)?(?P<term>[A-Za-z][A-Za-z\s'\-]{1,60}?)\s*(?:\([^)]*\)\s*)?,?\s+"
@@ -76,8 +86,16 @@ _DEFINITION = re.compile(
 _CALLED = re.compile(
     r"\b(?:called|known\s+as|termed)\s+(?:(?:an?|the)\s+)?(?P<term>[A-Za-z][A-Za-z\s'\-]{1,40})"
 )
+# "La photosynthèse est le processus…", "Die Zelle ist eine…": enough for the document's own words.
+_DEFINITION_ABROAD = re.compile(
+    r"^(?:(?:l[aeo]s?|l['’]|una?|une|el|il|gli|i|os?|as?|uma?|d(?:er|ie|as)|eine?)\s*)?"
+    rf"(?P<term>{_L}(?:{_L}|[\s'’\-]){{1,60}}?)\s*(?:\([^)]*\)\s*)?,?\s+"
+    r"(?:est|sont|es|son|ist|sind|é|são|è|sono|désigne|bezeichnet|—\s*это|هو|هي)\s+",
+    re.IGNORECASE,
+)
 
 MAX_WORDS = 4
+FEW = 4  # with fewer ideas than this a short text gives those it names only once
 
 
 def singular(word: str) -> str:
@@ -114,13 +132,23 @@ class Candidate:
         return best[0].upper() + best[1:] if best[:1].islower() and " " not in best else best
 
 
-def _phrases(text: str, suffixes: bool = True) -> list[str]:
+def is_long(word: str) -> bool:
+    """Long enough to mean something: short words say more in Arabic, and far more in Chinese."""
+    return len(word) >= (2 if _NO_SPACES.match(word) else 4 if word[0] < "\u0370" else 3)
+
+
+def _phrases(text: str, suffixes: bool = True, code: str = "en") -> list[str]:
     """RAKE-style runs of content words, cut at stopwords, punctuation and numbers."""
+    stop = STOPWORDS if code == "en" else lang.STOPWORDS.get(code, frozenset())
+    if code in ("zh", "ja"):
+        text = _CUT.sub(" , ", text)
+    elif code != "en":
+        text = _ELISION.sub(" , ", text)
     runs: list[list[str]] = []
     run: list[str] = []
     for token in _TOKEN.findall(text):
         low = token.lower()
-        if not token[0].isalpha() or low in STOPWORDS or len(token) == 1:
+        if not token[0].isalpha() or low in stop or len(token) == 1:
             if run:
                 runs.append(run)
             run = []
@@ -130,6 +158,10 @@ def _phrases(text: str, suffixes: bool = True) -> list[str]:
         runs.append(run)
     out: list[str] = []
     for words in runs:
+        if code in lang.HEAD_FIRST:
+            words = words[:MAX_WORDS]
+            out.extend(" ".join(words[:n]) for n in range(len(words) if suffixes else 1, 0, -1))
+            continue
         if len(words) > MAX_WORDS:  # long runs: keep the trailing four words
             words = words[-MAX_WORDS:]
         # English noun phrases end with their head noun, and runs often start with a verb
@@ -145,11 +177,11 @@ def _acceptable(phrase: str) -> bool:
         return False
     if len(words) == 1 and phrase.isupper() and len(phrase) >= 2:
         return True  # acronyms: ATP, DNA, GDP
-    return not (len(words) == 1 and (len(words[0]) < 4 or words[0] in GENERIC))
+    return not (len(words) == 1 and (not is_long(words[0]) or words[0] in GENERIC))
 
 
-def _definition_term(sentence: str) -> str | None:
-    match = _DEFINITION.match(sentence)
+def _definition_term(sentence: str, code: str = "en") -> str | None:
+    match = (_DEFINITION if code == "en" else _DEFINITION_ABROAD).match(sentence)
     if match:
         term = match.group("term")
         if term and len(term.split()) <= MAX_WORDS:
@@ -168,6 +200,7 @@ def _definition_term(sentence: str) -> str | None:
 
 def extract_candidates(chunks: list[ChunkData], limit: int = 60) -> list[Candidate]:
     cands: dict[str, Candidate] = {}
+    code = lang.language(" ".join(c.text for c in chunks[:40]))
 
     def touch(phrase: str, chunk: ChunkData, sentence: str | None, heading: bool) -> None:
         key = normalize(phrase)
@@ -189,15 +222,15 @@ def extract_candidates(chunks: list[ChunkData], limit: int = 60) -> list[Candida
         if chunk.heading and chunk.heading not in seen_headings:
             seen_headings.add(chunk.heading)
             title = _HEADING_NUMBER.sub("", chunk.heading).strip()
-            phrases = _phrases(title, suffixes=False)
+            phrases = _phrases(title, suffixes=False, code=code)
             if title and len(title.split()) <= MAX_WORDS and _acceptable(title):
                 phrases.append(title)
             for phrase in phrases:
                 touch(phrase, chunk, None, heading=True)
         for sentence in split_sentences(chunk.text.replace("\n\n", " ")):
-            for phrase in _phrases(sentence):
+            for phrase in _phrases(sentence, code=code):
                 touch(phrase, chunk, sentence, heading=False)
-            term = _definition_term(sentence)
+            term = _definition_term(sentence, code)
             if term and term in cands and cands[term].definition is None:
                 cands[term].definition = sentence[:400]
 
@@ -214,6 +247,10 @@ def extract_candidates(chunks: list[ChunkData], limit: int = 60) -> list[Candida
             * (1.6 if cand.definition else 1.0)
             * (1.25 if multiword else 1.0)
         )
+    if sum(c.score > 0 for c in pool) < FEW:  # a page of notes, a few slides
+        for cand in pool:
+            words = len(cand.key.split())
+            cand.score = cand.score or (0.1 * words if words in (2, 3) else 0.05)
     pool = [c for c in pool if c.score > 0]
     _drop_subsumed(pool)
     pool = [c for c in pool if c.score > 0]
