@@ -86,6 +86,10 @@ export const api = {
   text: async (path: string): Promise<string> => (await request(path)).text(),
   post: async <T>(path: string, body?: unknown): Promise<T> =>
     (await request(path, json("POST", body))).json(),
+  /** A POST that answers nothing. */
+  send: async (path: string): Promise<void> => {
+    await request(path, json("POST"));
+  },
   upload: async <T>(path: string, form: FormData): Promise<T> =>
     (await request(path, { method: "POST", body: form })).json(),
   remove: async (path: string, body?: unknown): Promise<void> => {

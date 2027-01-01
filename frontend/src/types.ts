@@ -14,6 +14,7 @@ export interface Course {
   status: "queued" | "processing" | "ready" | "failed";
   page_count: number | null;
   top_intelligences: string[];
+  groups?: string[][]; // the formats of each class group, in the details of a lesson
   error: string | null;
   created_at: string;
 }
@@ -121,4 +122,53 @@ export interface ClassProfile {
   scores: number[];
   members: number;
   profiles: number;
+  groups: { scores: number[]; members: string[] }[];
+}
+export interface ClassMastery {
+  course_id: string;
+  title: string;
+  concepts: {
+    concept_id: string;
+    concept: string;
+    levels: Partial<Record<Level, { mastery: number; students: number }>>;
+  }[];
+  students: {
+    id: string;
+    email: string;
+    status: "not_started" | "behind" | "on_track";
+    mastery: number | null;
+    answered: number;
+    last_answer: string | null;
+    mastered: Level[];
+    weakest: string | null;
+  }[];
+}
+export interface Exam {
+  id: string;
+  class_id: string;
+  course_id: string;
+  title: string;
+  levels: Level[];
+  status: "draft" | "open" | "submitted" | "closed";
+  due_at: string | null;
+  total: number;
+  score: number | null;
+  submissions: number | null; // teacher only
+}
+export interface ExamQuestion {
+  id: string;
+  level: Level;
+  concept: string;
+  stem: string;
+  options: string[];
+  correct: number | null;
+  explanation: string | null;
+  page: number | null;
+  choice: number | null;
+  right: number | null;
+}
+export interface ExamDetail extends Exam {
+  writing: "writing" | "ready" | "failed";
+  questions: ExamQuestion[];
+  results: { user_id: string; email: string; score: number; submitted_at: string }[] | null;
 }

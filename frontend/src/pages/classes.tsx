@@ -1,8 +1,10 @@
 import { useState } from "react";
 import { api } from "../api";
 import { go, useAction, useLoad } from "../hooks";
-import type { ClassProfile, Classroom, Course, User } from "../types";
+import { moment, topThree } from "../learning";
+import type { ClassProfile, Classroom, Course, Exam, User } from "../types";
 import { Failure, Link, Problem, Spectrum, Waiting } from "../ui";
+import { NewExam } from "./exam";
 import { CourseList, UploadForm } from "./home";
 
 const shown = (code: string) => `${code.slice(0, 4)}-${code.slice(4)}`;
@@ -137,18 +139,83 @@ function Invite({ room }: { room: Classroom }) {
   );
 }
 
+const EXAM_NOTE: Record<Exam["status"], (exam: Exam) => string> = {
+  draft: () => "Draft: read the questions, then publish",
+  open: (e) => `Open until ${moment(e.due_at!)}`,
+  submitted: (e) => `Handed in. Results after ${moment(e.due_at!)}`,
+  closed: (e) => (e.submissions === null && e.score === null ? "You missed this one" : "Over"),
+};
+
+function Exams({ exams, teaches }: { exams: Exam[]; teaches: boolean }) {
+  return (
+    <ul className="members">
+      {exams.map((e) => (
+        <li key={e.id}>
+          <Link to={`/exam/${e.id}`}>
+            <strong>{e.title}</strong>
+          </Link>
+          <span className="note">{EXAM_NOTE[e.status](e)}</span>
+          {teaches && e.status !== "draft" && <span className="end">{students(e.submissions ?? 0)} handed in</span>}
+          {e.score !== null && (
+            <span className="end">
+              {e.score} of {e.total} right
+            </span>
+          )}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function Groups({ profile }: { profile: ClassProfile }) {
+  const { groups } = profile;
+  if (groups.length < 2) {
+    return (
+      <p className="note">
+        The average of {profile.profiles} of {students(profile.members)}. They learn in similar
+        ways, so lessons you share are written for the three thickest rays.
+      </p>
+    );
+  }
+  return (
+    <>
+      <p>
+        The {students(profile.profiles)} who took the test fall into {groups.length} groups. A
+        lesson you share now is written once for each group, and every student reads their own.
+      </p>
+      <ul className="groups">
+        {groups.map((g, n) => (
+          <li key={n}>
+            <strong>Group {n + 1}</strong>
+            <span className="note">{students(g.members.length)}</span>
+            <ul>
+              {topThree(g.scores).map((i) => (
+                <li key={i.id} style={{ "--band": i.color } as never}>
+                  {i.name}
+                </li>
+              ))}
+            </ul>
+          </li>
+        ))}
+      </ul>
+      <p className="note">The class average, for comparison:</p>
+    </>
+  );
+}
+
 export function ClassPage({ id }: { id: string }) {
   const page = useLoad(
     `class ${id}`,
     async (signal) => {
       const room = await api.get<Classroom>(`/core/classes/${id}`, signal);
-      const [courses, profile] = await Promise.all([
+      const [courses, exams, profile] = await Promise.all([
         api.get<Course[]>(`/content/courses?class_id=${id}`, signal),
+        api.get<Exam[]>(`/core/exams?class_id=${id}`, signal),
         room.is_teacher
           ? api.get<ClassProfile>(`/core/classes/${id}/profile`, signal)
           : Promise.resolve(undefined),
       ]);
-      return { room, courses, profile };
+      return { room, courses, exams, profile };
     },
     ({ courses }) =>
       courses.some((c) => c.status === "queued" || c.status === "processing") ? 3000 : null,
@@ -156,7 +223,9 @@ export function ClassPage({ id }: { id: string }) {
   const { busy, error, run } = useAction();
   if (page.error && !page.data) return <Failure error={page.error} retry={page.reload} />;
   if (!page.data) return <Waiting>Loading the class</Waiting>;
-  const { room, courses, profile } = page.data;
+  const { room, courses, exams, profile } = page.data;
+  const ready = courses.filter((c) => c.status === "ready");
+  const groupOf = (who: string) => profile!.groups.findIndex((g) => g.members.includes(who));
   const members = room.members ?? [];
   return (
     <div className="home">
@@ -172,15 +241,31 @@ export function ClassPage({ id }: { id: string }) {
               : "Your teacher has not shared a lesson yet."}
           </p>
         )}
+        {exams.length > 0 && (
+          <>
+            <h2>Exams</h2>
+            <Exams exams={exams} teaches={room.is_teacher} />
+          </>
+        )}
         {profile && (
           <>
+            {ready.length > 0 && members.length > 0 && (
+              <>
+                <h2>How the class is doing</h2>
+                <ul className="members">
+                  {ready.map((c) => (
+                    <li key={c.id}>
+                      <strong>{c.title}</strong>
+                      <Link to={`/classes/${id}/lesson/${c.id}`}>See the mastery</Link>
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
             <h2>How this class learns</h2>
             {profile.profiles ? (
               <>
-                <p className="note">
-                  The average of {profile.profiles} of {students(profile.members)}. Lessons you share
-                  are written for the three thickest rays.
-                </p>
+                <Groups profile={profile} />
                 <Spectrum scores={profile.scores} />
               </>
             ) : (
@@ -196,7 +281,11 @@ export function ClassPage({ id }: { id: string }) {
                 {members.map((m) => (
                   <li key={m.id}>
                     <strong>{m.email}</strong>
-                    <span className="note">{m.has_profile ? "Test taken" : "No test yet"}</span>
+                    <span className="note">{!m.has_profile
+                        ? "No test yet"
+                        : profile.groups.length > 1 && groupOf(m.id) >= 0
+                          ? `Group ${groupOf(m.id) + 1}`
+                          : "Test taken"}</span>
                     <button
                       type="button"
                       className="text danger"
@@ -227,6 +316,7 @@ export function ClassPage({ id }: { id: string }) {
             <h2>Share a lesson</h2>
             <UploadForm classes={[]} classId={room.id} />
           </section>
+          {ready.length > 0 && <NewExam classId={room.id} courses={ready} />}
         </div>
       )}
     </div>

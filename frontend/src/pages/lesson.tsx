@@ -82,6 +82,7 @@ export function LessonPage({
 }) {
   const [picked, setPicked] = useState(0);
   const [tab, setTab] = useState<string>();
+  const [group, setGroup] = useState(0); // a teacher can read as each group of the class does
   const { busy, error: deleteError, run } = useAction();
 
   const course = useLoad(
@@ -91,11 +92,11 @@ export function LessonPage({
   );
   const ready = course.data?.status === "ready";
   const lesson = useLoad(
-    `lesson ${courseId} ${level} ${ready}`,
+    `lesson ${courseId} ${level} ${ready} ${group}`,
     (signal) =>
       ready
         ? api.get<LevelLesson>(
-            `/content/lessons/${courseId}/levels/${level}?section=${picked}`,
+            `/content/lessons/${courseId}/levels/${level}?section=${picked}&group=${group}`,
             signal,
           )
         : Promise.resolve(undefined),
@@ -181,6 +182,19 @@ export function LessonPage({
             {levelName(level)} quiz opens after that.
           </p>
         </aside>
+      )}
+
+      {preview && (c.groups?.length ?? 0) > 1 && (
+        <label className="as-group">
+          Read as
+          <select value={group} onChange={(event) => setGroup(Number(event.target.value))}>
+            {c.groups!.map((ids, n) => (
+              <option key={n} value={n}>
+                Group {n + 1}: {ids.map((id) => intelligence(id).name).join(", ")}
+              </option>
+            ))}
+          </select>
+        </label>
       )}
 
       {lesson.error && !data ? (

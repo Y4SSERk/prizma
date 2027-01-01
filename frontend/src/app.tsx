@@ -3,8 +3,10 @@ import { api, refresh, setSignedOutHandler, signOut } from "./api";
 import { go, usePath } from "./hooks";
 import { isLevel } from "./learning";
 import { ClassPage, ClassesPage, JoinPage } from "./pages/classes";
+import { ExamPage } from "./pages/exam";
 import { HomePage } from "./pages/home";
 import { LessonPage } from "./pages/lesson";
+import { MasteryPage } from "./pages/mastery";
 import { ProfilePage } from "./pages/profile";
 import { ProgressPage } from "./pages/progress";
 import { QuizPage } from "./pages/quiz";
@@ -18,6 +20,10 @@ function Page({ path, user }: { path: string; user: User }) {
   if (root === "profile") return <ProfilePage />;
   if (root === "progress") return <ProgressPage />;
   if (root === "join") return <JoinPage user={user} />;
+  if (root === "exam" && id) return <ExamPage key={id} id={id} user={user} />;
+  if (root === "classes" && id && part === "lesson" && level) {
+    return <MasteryPage classId={id} courseId={level} />;
+  }
   if (root === "classes") return id ? <ClassPage id={id} /> : <ClassesPage user={user} />;
   if (root === "lesson" && id) {
     if (part === "quiz" && isLevel(level)) {

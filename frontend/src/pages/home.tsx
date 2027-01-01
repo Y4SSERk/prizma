@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { api, ApiError } from "../api";
 import { go, useAction, useLoad } from "../hooks";
-import { intelligence, levelName } from "../learning";
-import type { Classroom, Course, Profile, Review, User } from "../types";
+import { intelligence, levelName, timeLeft } from "../learning";
+import type { Classroom, Course, Exam, Profile, Review, User } from "../types";
 import { Failure, Link, Problem, Waiting } from "../ui";
 
 const MAX_BYTES = 20 * 1024 * 1024;
@@ -101,7 +101,7 @@ export function CourseList({ courses, classes }: { courses: Course[]; classes: C
               </span>
               <strong>{course.title}</strong>
               <span className="note">
-                {STATUS[course.status] || (course.page_count ? `${course.page_count} pages` : "")}
+                {STATUS[course.status] || (course.page_count ? `${course.page_count} ${course.page_count === 1 ? "page" : "pages"}` : "")}
                 {room && `, shared with ${room.name}`}
               </span>
             </Link>
@@ -119,12 +119,17 @@ export function HomePage({ user }: { user: User }) {
   const profile = useLoad("profile", loadProfile);
   const reviews = useLoad("reviews", (signal) => api.get<Review[]>("/core/reviews", signal));
 
+  const exams = useLoad("exams", (signal) =>
+    user.role === "student" ? api.get<Exam[]>("/core/exams", signal) : Promise.resolve([]),
+  );
+
   if (lessons.error && !lessons.data) {
     return <Failure error={lessons.error} retry={lessons.reload} />;
   }
   if (!lessons.data) return <Waiting>Loading your lessons</Waiting>;
   const { courses, classes } = lessons.data;
   const due = (reviews.data ?? []).filter((r) => Date.parse(r.due_at) <= Date.now());
+  const toSit = (exams.data ?? []).filter((e) => e.status === "open");
   const title = (id: string) => courses.find((c) => c.id === id)?.title;
   return (
     <div className="home">
@@ -153,6 +158,21 @@ export function HomePage({ user }: { user: User }) {
                       {levelName(r.level)}
                       {title(r.course_id) && ` in ${title(r.course_id)}`}
                     </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </section>
+        )}
+        {toSit.length > 0 && (
+          <section className="due">
+            <h2>Exams to take</h2>
+            <ul>
+              {toSit.map((e) => (
+                <li key={e.id}>
+                  <Link to={`/exam/${e.id}`}>
+                    <strong>{e.title}</strong>
+                    <span className="note">{timeLeft(e.due_at!)} left</span>
                   </Link>
                 </li>
               ))}
