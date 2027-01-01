@@ -34,7 +34,8 @@ export const isLevel = (id: string | undefined): id is Level => LEVELS.some((l) 
 
 export const ADVANCE_FROM = 0.85;
 
-/** The levels to pass before this one: empty when the learner is ready, or not known yet. */
+/** The levels to pass before this one: empty when the learner is ready, or not known yet.
+ * Data and Information are open from the start, as in core's `level_unlocked`. */
 export function missingBefore(level: Level, progress: Progress | undefined): Level[] {
   const at = LEVELS.findIndex((l) => l.id === level);
   if (!progress || at < 2) return [];
