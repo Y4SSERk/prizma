@@ -14,8 +14,9 @@ spec.loader.exec_module(smoke)
 
 
 class Server:
-    def __init__(self, teacher_fails: bool = False) -> None:
+    def __init__(self, teacher_fails: bool = False, erasure_fails: bool = False) -> None:
         self.teacher_fails = teacher_fails
+        self.erasure_fails = erasure_fails
         self.logins = 0
         self.erased: list[str] = []
 
@@ -29,7 +30,7 @@ class Server:
             return httpx.Response(200, json={"access_token": f"t{self.logins}"})
         if request.method == "DELETE":
             self.erased.append(request.headers["authorization"].removeprefix("Bearer "))
-            if len(self.erased) == 1 and not self.teacher_fails:
+            if len(self.erased) == 1 and self.erasure_fails:
                 raise httpx.ConnectError("gone")
             return httpx.Response(204)
         return httpx.Response(200, text="<html>not JSON</html>")
@@ -48,7 +49,7 @@ def test_the_student_is_erased_when_the_teacher_cannot_be_made():
 
 
 def test_a_failed_erasure_does_not_stop_the_next_one_and_stays_reported():
-    server = Server()
+    server = Server(erasure_fails=True)
     run = _run(server)
     with pytest.raises(ValueError):
         run.run(b"", full=False)
