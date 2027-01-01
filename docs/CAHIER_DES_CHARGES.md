@@ -49,7 +49,7 @@ Three human roles and one machine role; every request carries a JWT role claim o
 | F02 | Create class, generate join code + QR | core | Yes |
 | F03 | Join class by code | core | Yes |
 | F04 | MI test: 36 Likert items (4 per intelligence), weighted profile of 9 scores | core | Yes |
-| F05 | Upload PDF (≤ 20 MB, ≤ 80 pages), parse and chunk | content | Yes |
+| F05 | Upload PDF (≤ 50 MB, ≤ 600 pages), parse and chunk | content | Yes |
 | F06 | Extract concepts + prerequisites (1 batched LLM call per group of chunks) | content | Yes |
 | F07 | Tag each chunk with a DIKW level (classic ML) | inference | Yes |
 | F08 | Route the top 3 intelligences of a learner or class | content | Yes |
@@ -186,7 +186,7 @@ Users authenticate with short-lived RS256 JWTs that each service verifies locall
 **Other controls**
 
 - Passwords hashed with argon2id; login rate-limited at Caddy (5 per minute per IP).
-- PDF upload: MIME + magic-byte check, 20 MB cap, parsed in the worker only.
+- PDF upload: MIME + magic-byte check, 50 MB cap, parsed in the worker only.
 - Secrets: `.env` locally (git-ignored), Kubernetes Secrets created by Terraform in kind, GitHub Actions secrets in CI.
 - Prompt injection: PDF text goes to the LLM as delimited data; output is checked by NLI before it is shown.
 - Tests: expired token, wrong audience, wrong role, other user’s resource, reused refresh token, missing/revoked API key.
