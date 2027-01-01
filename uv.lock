@@ -2397,10 +2397,15 @@ dependencies = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "httpx" },
     { name = "prizma-ml" },
     { name = "pytest" },
     { name = "pytest-asyncio" },
     { name = "pytest-cov" },
+    { name = "ruff" },
+]
+tools = [
+    { name = "httpx" },
     { name = "ruff" },
 ]
 
@@ -2414,10 +2419,15 @@ requires-dist = [
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "httpx", specifier = ">=0.28" },
     { name = "prizma-ml", editable = "ml" },
     { name = "pytest", specifier = ">=8.3" },
     { name = "pytest-asyncio", specifier = ">=0.25" },
     { name = "pytest-cov", specifier = ">=6" },
+    { name = "ruff", specifier = ">=0.9" },
+]
+tools = [
+    { name = "httpx", specifier = ">=0.28" },
     { name = "ruff", specifier = ">=0.9" },
 ]
 

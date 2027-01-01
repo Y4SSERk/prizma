@@ -12,12 +12,14 @@ dependencies = [
 ]
 
 [dependency-groups]
+# Enough for lint and scripts/smoke.py: CI jobs that need no more start in seconds.
+tools = ["httpx>=0.28", "ruff>=0.9"]
 dev = [
+    { include-group = "tools" },
     "prizma-ml",
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
     "pytest-cov>=6",  # the 70% coverage gate of spec section 8
-    "ruff>=0.9",
 ]
 
 [tool.uv.workspace]

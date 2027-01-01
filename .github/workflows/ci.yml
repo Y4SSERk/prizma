@@ -1,3 +1,4 @@
+# Every pull request: only what changed is tested. `ci-ok` is the one check to require.
 name: ci
 
 on:
@@ -13,8 +14,71 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  lint-test:
+  changes:
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      tests: ${{ steps.pick.outputs.tests }}
+      images: ${{ steps.pick.outputs.images }}
+      web: ${{ steps.filter.outputs.web }}
+      infra: ${{ steps.filter.outputs.infra }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dorny/paths-filter@v4
+        id: filter
+        with:
+          filters: |
+            shared: ['libs/**', 'pyproject.toml', 'uv.lock', '.dockerignore', '.github/workflows/ci.yml']
+            core: ['services/core/**']
+            content: ['services/content/**']
+            inference: ['services/inference/**']
+            ml: ['ml/**', 'dags/**']
+            web: ['frontend/**', 'infra/caddy/**', '.github/workflows/ci.yml']
+            infra: ['infra/**', 'scripts/k8s.sh', '.github/workflows/ci.yml']
+      - id: pick
+        env:
+          SHARED: ${{ steps.filter.outputs.shared }}
+          CORE: ${{ steps.filter.outputs.core }}
+          CONTENT: ${{ steps.filter.outputs.content }}
+          INFERENCE: ${{ steps.filter.outputs.inference }}
+          ML: ${{ steps.filter.outputs.ml }}
+          WEB: ${{ steps.filter.outputs.web }}
+        run: |
+          tests=() images=()
+          changed() { [ "$SHARED" = true ] || [ "$1" = true ]; }
+          if changed "$CORE"; then tests+=(services/core); images+=(core); fi
+          if changed "$CONTENT"; then tests+=(services/content); images+=(content); fi
+          if changed "$INFERENCE"; then tests+=("services/inference libs"); images+=(inference); fi
+          # ml imports the two services' code: their changes can break it.
+          if changed "$ML" || [ "$CONTENT" = true ] || [ "$INFERENCE" = true ]; then tests+=(ml); fi
+          if [ "$WEB" = true ]; then images+=(caddy); fi
+          list() { printf '%s\n' "$@" | jq -Rnc '[inputs | select(. != "")]'; }
+          echo "tests=$(list "${tests[@]}")" >> "$GITHUB_OUTPUT"
+          echo "images=$(list "${images[@]}")" >> "$GITHUB_OUTPUT"
+
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      # setup-uv publishes no moving major tag: pin the release commit (v10.4.2).
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - run: uv sync --frozen --only-group tools
+      - run: uv run --no-sync ruff check .
+      - run: uv run --no-sync ruff format --check .
+
+  test:
+    needs: changes
+    if: needs.changes.outputs.tests != '[]'
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        path: ${{ fromJSON(needs.changes.outputs.tests) }}
     services:
       postgres:
         image: postgres:16-alpine
@@ -30,7 +94,6 @@ jobs:
       TEST_DATABASE_URL: postgresql+asyncpg://prizma:prizma@localhost:5432/prizma_test
     steps:
       - uses: actions/checkout@v7
-      # setup-uv publishes no moving major tag: pin the release commit (v10.4.2).
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
         with:
           enable-cache: true
@@ -41,29 +104,75 @@ jobs:
         with:
           path: models
           key: onnx-${{ hashFiles('scripts/fetch_models.py') }}
-      - run: uv run python scripts/fetch_models.py
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
-      - run: uv run pytest
+      - run: uv run --no-sync python scripts/fetch_models.py
+      - name: Tests, with at least 70% coverage on the shared library and the services
+        run: |
+          case "${{ matrix.path }}" in
+            services/core) gate="--cov=core_service --cov-fail-under=70" ;;
+            services/content) gate="--cov=content_service --cov-fail-under=70" ;;
+            services/inference*) gate="--cov=inference_service --cov=prizma_common --cov-fail-under=70" ;;
+            *) gate="--cov=prizma_ml" ;;
+          esac
+          uv run --no-sync pytest ${{ matrix.path }} $gate --cov-report=term:skip-covered
+      # Training never runs here: CI checks that the committed data and metrics agree (Pandera).
+      - name: Data and pipeline check
+        if: matrix.path == 'ml'
+        run: |
+          uv run --no-sync python -m prizma_ml.ci
+          uv run --no-sync dvc --cd ml stage list
+
+  web:
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+
+  infra:
+    needs: changes
+    if: needs.changes.outputs.infra == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: hashicorp/setup-terraform@v4
+        with:
+          terraform_version: 1.17.3
+      - run: terraform -chdir=infra/terraform fmt -check
+      - run: terraform -chdir=infra/terraform init -backend=false -input=false
+      - run: terraform -chdir=infra/terraform validate
+      - run: kubectl kustomize infra/k8s/ci > /dev/null
+      - name: Compose file and alert rules
+        run: |
+          POSTGRES_PASSWORD=ci docker compose -f infra/compose/docker-compose.yml --profile '*' config -q
+          docker run --rm -v "$PWD/infra/monitoring:/m" --entrypoint promtool \
+            prom/prometheus:v3.13.7 check rules /m/alerts.yml
 
   docker:
-    needs: lint-test
+    needs: changes
+    if: needs.changes.outputs.images != '[]'
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - { name: core, context: ., file: services/core/Dockerfile }
-          - { name: content, context: ., file: services/content/Dockerfile }
-          - { name: inference, context: ., file: services/inference/Dockerfile }
-          - { name: caddy, context: infra/caddy, file: infra/caddy/Dockerfile }
+        name: ${{ fromJSON(needs.changes.outputs.images) }}
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
       - uses: docker/build-push-action@v7
         with:
-          context: ${{ matrix.context }}
-          file: ${{ matrix.file }}
+          context: .
+          file: ${{ matrix.name == 'caddy' && 'infra/caddy' || format('services/{0}', matrix.name) }}/Dockerfile
           push: false
           load: true
           tags: prizma/${{ matrix.name }}:ci
@@ -76,3 +185,12 @@ jobs:
           "from pathlib import Path; from inference_service.onnx_models import Embedder, NliModel;
           Embedder(Path('/models/embedder')).embed(['ok']);
           NliModel(Path('/models/nli')).predict([('a', 'b')])"
+
+  ci-ok:
+    if: always()
+    needs: [changes, lint, test, web, infra, docker]
+    runs-on: ubuntu-latest
+    steps:
+      - if: contains(needs.*.result, 'failure') || contains(needs.*.result, 'cancelled')
+        run: exit 1
+      - run: echo "all checks passed or were not needed"
