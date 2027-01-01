@@ -18,10 +18,13 @@ def concepts(user: str) -> dict[str, Any]:
 
 
 def quiz(user: str) -> dict[str, Any]:
+    seen = user.count("\n- ")  # an exam lists the questions it must not repeat
     questions = [
         {
             "concept": int(number),
-            "stem": f"Question {i} about {name}: which one is right?",
+            "stem": f"New{seen} question{seen} {i} on{seen} {name}?"
+            if seen
+            else f"Question {i} about {name}: which one is right?",
             "answer": f"right {name}",
             "distractors": [f"wrong {name} {k}" for k in "abc"],
             "explanation": f"The course says so about {name}.",

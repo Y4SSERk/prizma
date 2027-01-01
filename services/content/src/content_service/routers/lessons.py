@@ -14,10 +14,10 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlalchemy import select
 
 from content_service import jobqueue
-from content_service.access import ReadableCourse
+from content_service.access import CallerDep, ReadableCourse
 from content_service.cache import format_key
 from content_service.db import SessionDep
-from content_service.models import AdaptedOutput, CourseStatus, DikwLevel, Job, Section
+from content_service.models import AdaptedOutput, Course, CourseStatus, DikwLevel, Job, Section
 from content_service.pipeline.generate import LEVELS, PROMPTS
 from content_service.processing import GENERATE_KIND, READ_AHEAD, generate_payload
 from content_service.schemas import (
@@ -97,6 +97,10 @@ async def _active_jobs(session, course_id: uuid.UUID, level: str) -> list[Job]:
     )
 
 
+def _writes(job: Job, course: Course) -> set[str]:
+    return set(job.payload.get("intelligences") or course.top_intelligences)
+
+
 def _covers(job: Job, ord_: int) -> bool:
     sections = job.payload.get("sections")
     return sections is None or ord_ in sections
@@ -107,10 +111,12 @@ def _ready(sections, intelligences, level, formats) -> int:
 
 
 @router.get("/{course_id}", response_model=LessonOverview)
-async def lesson_overview(course: ReadableCourse, session: SessionDep) -> LessonOverview:
+async def lesson_overview(
+    course: ReadableCourse, caller: CallerDep, session: SessionDep
+) -> LessonOverview:
     course_id = course.id
     sections = await _sections(session, course_id)
-    intel = list(course.top_intelligences)
+    intel = caller.intelligences(course)
     formats = await _formats(session, sections, intel, list(LEVELS))
     levels = {}
     for level in LEVELS:
@@ -138,14 +144,18 @@ async def lesson_overview(course: ReadableCourse, session: SessionDep) -> Lesson
 async def lesson_level(
     level: DikwLevel,
     course: ReadableCourse,
+    caller: CallerDep,
     session: SessionDep,
     response: Response,
     section: Annotated[int, Query(ge=0, description="the section being read")] = 0,
+    group: Annotated[
+        int | None, Query(ge=0, le=2, description="teacher only: read as this group does")
+    ] = None,
 ) -> LevelOut:
     course_id = course.id
     if course.status == CourseStatus.FAILED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Course processing failed")
-    intel = list(course.top_intelligences)
+    intel = caller.intelligences(course, group)
     sections = await _sections(session, course_id) if course.status == CourseStatus.READY else []
     formats = await _formats(session, sections, intel, [level.value])
     ready = _ready(sections, intel, level.value, formats)
@@ -159,9 +169,17 @@ async def lesson_level(
         near = [s for s in sections if section <= s.ord <= section + READ_AHEAD]
         missing = [s.ord for s in near if not _ready([s], intel, level.value, formats)]
         state = "generating" if missing else "ready"
-        jobs = await _active_jobs(session, course_id, level.value) if missing else []
-        if new := [o for o in missing if not any(_covers(j, o) for j in jobs)]:
-            payload = generate_payload(course_id, [level.value], new, section)
+        active = await _active_jobs(session, course_id, level.value) if missing else []
+        # Another group's job matters only when it writes something this reader gets too.
+        jobs = [j for j in active if _writes(j, course) & set(intel)]
+        lacking = {
+            o: {i for i in intel if (o, i, level.value) not in formats}
+            - {i for j in jobs if _covers(j, o) for i in _writes(j, course)}
+            for o in missing
+        }
+        if new := [o for o in missing if lacking[o]]:
+            wanted = [i for i in intel if any(i in lacking[o] for o in new)]
+            payload = generate_payload(course_id, [level.value], new, section, wanted)
             jobs.append(jobqueue.enqueue(session, GENERATE_KIND, course.owner_id, payload))
             await session.commit()
     if state in ("pending", "generating"):

@@ -121,8 +121,18 @@ async def upload_course(
         # The declared MIME type is client-controlled; the magic bytes are what count.
         raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "File is not a PDF")
 
+    groups: list[list[float]] = []
+    if scores is None and class_id is not None:
+        found = await caller.class_profile(class_id)
+        if found is not None:
+            scores = validate_profile(found.scores)
+            if len(found.groups) > 1:
+                groups = [validate_profile(g) for g in found.groups]
+    elif scores is None:
+        own = await caller.my_profile()
+        scores = validate_profile(own) if own else None
     if scores is None:
-        scores = validate_profile(await caller.profile(class_id) or DEFAULT_PROFILE)
+        scores = list(DEFAULT_PROFILE)
     filename = PurePath((file.filename or "course.pdf").replace("\\", "/")).name[:255]
     course = Course(
         id=uuid.uuid4(),
@@ -131,7 +141,8 @@ async def upload_course(
         title=(title or PurePath(filename).stem or "Untitled course").strip()[:200],
         status=CourseStatus.QUEUED,
         mi_scores=scores,
-        top_intelligences=top_intelligences(scores),
+        top_intelligences=top_intelligences(groups[0] if groups else scores),
+        groups=groups,
     )
     session.add(course)
     session.add(
@@ -154,12 +165,19 @@ async def upload_course(
     return CourseCreated(course_id=course.id, job_id=job.id, status=course.status)
 
 
+def _course_out(course: Course, caller: CallerDep) -> CourseOut:
+    """With the formats this reader gets, which depend on their group."""
+    out = CourseOut.model_validate(course)
+    out.top_intelligences = caller.intelligences(course)
+    return out
+
+
 @router.get("", response_model=list[CourseOut])
 async def list_courses(
     caller: CallerDep,
     session: SessionDep,
     class_id: Annotated[uuid.UUID | None, Query(description="Only this class's lessons")] = None,
-) -> list[Course]:
+) -> list[CourseOut]:
     """The caller's own courses, or the lessons shared with one of their classes."""
     query = select(Course).order_by(Course.created_at.desc()).limit(100)
     if class_id is None:
@@ -168,7 +186,7 @@ async def list_courses(
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Class not found")
     else:
         query = query.where(Course.class_id == class_id)
-    return list(await session.scalars(query))
+    return [_course_out(course, caller) for course in await session.scalars(query)]
 
 
 @router.delete("/{course_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -179,12 +197,15 @@ async def delete_course(course: OwnedCourse, session: SessionDep) -> Response:
 
 
 @router.get("/{course_id}", response_model=CourseDetail)
-async def get_course(course: ReadableCourse, session: SessionDep) -> CourseDetail:
+async def get_course(
+    course: ReadableCourse, caller: CallerDep, session: SessionDep
+) -> CourseDetail:
     course_id = course.id
     chunks = await session.scalar(select(func.count()).where(Chunk.course_id == course_id))
     concepts = await session.scalar(select(func.count()).where(Concept.course_id == course_id))
     return CourseDetail(
-        **CourseOut.model_validate(course).model_dump(),
+        **_course_out(course, caller).model_dump(),
+        groups=[top_intelligences(g) for g in course.groups],
         mi_scores=course.mi_scores,
         chunk_count=chunks or 0,
         concept_count=concepts or 0,

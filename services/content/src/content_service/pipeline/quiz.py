@@ -126,11 +126,24 @@ def clean_question(raw: _Raw, concepts: int) -> Question | None:
     )
 
 
-def validate(raw: Any, concepts: int) -> list[Question]:
-    """Keep well-formed questions, at most 3 per concept; raise if too little is left."""
+_WORD = re.compile(r"\w+")
+SAME_QUESTION = 0.7  # share of words two stems have in common
+
+
+def _repeats(stem: str, asked: Sequence[set[str]]) -> bool:
+    words = set(_WORD.findall(stem.lower()))
+    return any(len(words & a) >= SAME_QUESTION * len(words | a) for a in asked)
+
+
+def validate(raw: Any, concepts: int, avoid: Sequence[str] = ()) -> list[Question]:
+    """Keep well-formed questions, at most 3 per concept; raise if too little is left.
+    ``avoid``: stems the learners have already seen."""
+    asked = [set(_WORD.findall(stem.lower())) for stem in avoid]
     groups: dict[int, dict[str, Question]] = defaultdict(dict)
     for item in _Response.model_validate(raw).questions:
         question = clean_question(item, concepts)
+        if question is not None and _repeats(question.stem, asked):
+            continue
         if question is not None and len(groups[question.concept]) < PER_CONCEPT:
             groups[question.concept].setdefault(question.stem.casefold(), question)
     kept = [g for _, g in sorted(groups.items()) if len(g) >= MIN_PER_CONCEPT]
@@ -172,14 +185,21 @@ class QuizResult:
 _TAG = re.compile(r"</?\s*concept\b[^>]*>?", re.I)
 
 
-def build_prompt(concepts: Sequence[QuizConcept]) -> str:
+def build_prompt(concepts: Sequence[QuizConcept], avoid: Sequence[str] = ()) -> str:
     parts = []
     for n, c in enumerate(concepts, 1):
         name = c.name.replace('"', "'")
         passage = _TAG.sub(" ", c.passage[:PASSAGE_CHARS])  # the PDF is data: no fake tags
         definition = f"Definition: {c.definition}\n" if c.definition else ""
         parts.append(f'<concept n="{n}" name="{name}">\n{definition}{passage}\n</concept>')
-    return "\n\n".join(parts) + f"\n\nWrite {PER_CONCEPT} questions for each concept."
+    prompt = "\n\n".join(parts) + f"\n\nWrite {PER_CONCEPT} questions for each concept."
+    if avoid:
+        listed = "\n".join(f"- {stem[:160]}" for stem in avoid)
+        prompt += (
+            "\n\nThe learners have already seen the questions below. Ask about other points, or "
+            f"make them use the same point in a new way; never repeat or reword one:\n{listed}"
+        )
+    return prompt
 
 
 async def generate_quiz(
@@ -189,16 +209,17 @@ async def generate_quiz(
     concepts: Sequence[QuizConcept],
     nli: faithfulness.Nli | None = None,
     max_wait: float = 65.0,
+    avoid: Sequence[str] = (),
 ) -> QuizResult:
     system = SYSTEM.replace("{level}", LEVEL_RULES[level])
-    user = build_prompt(concepts)
+    user = build_prompt(concepts, avoid)
     key = sha256_hex("quiz", PROMPT_VERSION, level, user)
     questions: list[Question] | None = None
     call = None
     hit = await cache.get_response(key)
     if hit is not None:
         try:
-            questions, model = validate(hit.response, len(concepts)), hit.model
+            questions, model = validate(hit.response, len(concepts), avoid), hit.model
         except ValueError:  # the rules got stricter since it was stored
             questions = None
     if questions is None:
@@ -207,7 +228,7 @@ async def generate_quiz(
         box: list[Any] = []
 
         def parse(raw: Any) -> list[Question]:
-            found = validate(raw, len(concepts))
+            found = validate(raw, len(concepts), avoid)
             box.append(raw)
             return found
 

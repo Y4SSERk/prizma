@@ -49,6 +49,7 @@ async def _last_job(session: AsyncSession, course_id: uuid.UUID, level: str) -> 
         .where(
             Job.kind == QUIZ_KIND,
             Job.payload.contains({"course_id": str(course_id), "level": level}),
+            ~Job.payload.has_key("exam_id"),
         )
         .order_by(Job.created_at.desc())
         .limit(1)
@@ -72,7 +73,9 @@ async def get_quiz(
     await caller.check_quiz(course, level)
     out = QuizOut(status="ready", course_id=course.id, level=level)
     quiz = await session.scalar(
-        select(Quiz).where(Quiz.course_id == course.id, Quiz.dikw_level == level)
+        select(Quiz).where(
+            Quiz.course_id == course.id, Quiz.dikw_level == level, Quiz.exam_id.is_(None)
+        )
     )
     if quiz is not None:
         out.quiz_id = quiz.id
@@ -108,7 +111,8 @@ async def get_quiz(
 async def quiz_key(quiz_id: uuid.UUID, session: SessionDep) -> QuizKey:
     """Answers, plus who may take the quiz: core-service checks that before grading."""
     quiz = await session.get(Quiz, quiz_id)
-    if quiz is None:
+    # An exam is never graded as a quiz: that would show its answers before the deadline.
+    if quiz is None or quiz.exam_id is not None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Quiz not found")
     course = await session.get_one(Course, quiz.course_id)
     return QuizKey(

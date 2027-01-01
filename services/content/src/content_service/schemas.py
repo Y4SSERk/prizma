@@ -2,7 +2,9 @@ import uuid
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, Field
+
+from content_service.models import DikwLevel
 
 
 class CourseCreated(BaseModel):
@@ -26,6 +28,7 @@ class CourseOut(BaseModel):
 
 
 class CourseDetail(CourseOut):
+    groups: list[list[str]]  # the formats of each class group; empty: one for everybody
     mi_scores: list[float]
     chunk_count: int
     concept_count: int
@@ -142,6 +145,11 @@ class QuizOut(BaseModel):
     questions: list[QuestionOut] = []
 
 
+class ConceptRef(BaseModel):
+    id: uuid.UUID
+    name: str
+
+
 class QuestionKey(BaseModel):
     id: uuid.UUID
     concept_id: uuid.UUID
@@ -149,6 +157,37 @@ class QuestionKey(BaseModel):
     correct: int
     explanation: str
     page: int
+
+
+class CourseKey(BaseModel):
+    """What core-service needs to know of a course: whose class it is for, what it asks about."""
+
+    id: uuid.UUID
+    title: str
+    status: str
+    class_id: uuid.UUID | None
+    concepts: list[ConceptRef]
+
+
+class ExamIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    exam_id: uuid.UUID
+    course_id: uuid.UUID
+    class_id: uuid.UUID
+    levels: list[DikwLevel] = Field(min_length=1, max_length=4)
+
+
+class ExamQuestion(QuestionKey):
+    quiz_id: uuid.UUID
+    level: str
+    stem: str
+    options: list[str]
+
+
+class ExamQuestions(BaseModel):
+    status: str  # writing, ready or failed
+    questions: list[ExamQuestion]
 
 
 class QuizKey(BaseModel):

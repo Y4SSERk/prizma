@@ -55,7 +55,7 @@ locals {
     inference-core    = ["keys:read"]
     content-inference = ["predict:read"]
     content-core      = ["keys:read"]
-    core              = ["predict:read", "quiz:read", "owners:delete"]
+    core              = ["predict:read", "quiz:read", "exams:write", "owners:delete"]
   }
   database_url = "postgresql+asyncpg://prizma:${random_password.postgres.result}@postgres:5432/prizma"
 }

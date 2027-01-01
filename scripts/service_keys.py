@@ -18,7 +18,7 @@ KEYS = {
     "INFERENCE_CORE_API_KEY": ("inference-service", ["keys:read"]),
     "CONTENT_INFERENCE_API_KEY": ("content-worker", ["predict:read"]),
     "CONTENT_CORE_API_KEY": ("content-service", ["keys:read"]),
-    "CORE_API_KEY": ("core-service", ["predict:read", "quiz:read", "owners:delete"]),
+    "CORE_API_KEY": ("core-service", ["predict:read", "quiz:read", "exams:write", "owners:delete"]),
     # Training, promotion and the daily drift checks.
     "MLOPS_API_KEY": ("mlops", ["predict:read", "models:admin", "outcomes:read"]),
 }
