@@ -188,6 +188,12 @@ class Smoke:
             seen = [self.call("GET", path, who).status_code for who in people]
             self.check("teacher and student see the class lesson", seen == [200, 200], seen)
 
+            wrong = {"email": "nobody@example.com", "password": uuid.uuid4().hex}
+            tries = [
+                self.call("POST", "/core/auth/login", json=wrong).status_code for _ in range(6)
+            ]
+            self.check("sixth login in a minute refused", tries[-1] == 429, tries)
+
             if full:
                 self.costs(student, made, pdf)
         finally:

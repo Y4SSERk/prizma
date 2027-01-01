@@ -1,0 +1,19 @@
+# The app with a mock LLM instead of Groq: no quota, no key, same pipeline.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: prizma
+resources: [../base, mock-llm.yaml]
+configMapGenerator:
+  - name: llm
+    behavior: merge
+    literals:
+      - LLM_PRIMARY_URL=http://mock-llm:8000/v1
+      - LLM_SECONDARY_MODEL=
+  - name: mock-llm
+    files: [mock_llm.py]
+patches:
+  - target: { kind: Deployment, name: content-worker }
+    patch: |
+      - op: add
+        path: /spec/template/spec/containers/0/env/-
+        value: { name: LLM_PRIMARY_KEY, value: mock }

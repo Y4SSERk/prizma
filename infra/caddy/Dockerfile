@@ -9,7 +9,8 @@ COPY frontend/ ./
 RUN npm run build
 
 FROM caddy:2.10-builder AS builder
-RUN xcaddy build --with github.com/mholt/caddy-ratelimit
+# The port-binding capability goes: a pod without privileges may not run a file that carries one.
+RUN xcaddy build --with github.com/mholt/caddy-ratelimit && setcap -r /usr/bin/caddy
 
 FROM caddy:2.10-alpine
 COPY --from=builder /usr/bin/caddy /usr/bin/caddy

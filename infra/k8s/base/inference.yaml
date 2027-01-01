@@ -1,0 +1,57 @@
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata: { name: inference-data }
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: { requests: { storage: 1Gi } }
+---
+apiVersion: v1
+kind: Service
+metadata: { name: inference }
+spec:
+  selector: { app: inference }
+  ports: [{ port: 8000 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: inference }
+spec:
+  replicas: 1
+  strategy: { type: Recreate }  # SQLite log: never two writers
+  selector: { matchLabels: { app: inference } }
+  template:
+    metadata: { labels: { app: inference } }
+    spec:
+      enableServiceLinks: false  # CORE_PORT and the like would reach the settings
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: inference
+          image: prizma/inference:dev
+          env: [{ name: SERVICE_NAME, value: inference }]
+          envFrom:
+            - configMapRef: { name: common }
+            - secretRef: { name: inference }
+          ports: [{ containerPort: 8000 }]
+          startupProbe: { httpGet: &health { path: /health, port: 8000 }, periodSeconds: 3, failureThreshold: 40 }
+          readinessProbe: { httpGet: *health, periodSeconds: 5, timeoutSeconds: 3 }
+          livenessProbe: { httpGet: *health, periodSeconds: 15, timeoutSeconds: 3, failureThreshold: 4 }
+          resources:
+            requests: { cpu: 200m, memory: 256Mi }
+            limits: { memory: 448Mi }
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: data, mountPath: /data }
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - name: data
+          persistentVolumeClaim: { claimName: inference-data }
+        - { name: tmp, emptyDir: {} }
