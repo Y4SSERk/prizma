@@ -19,6 +19,14 @@ class QuizNotFound(Exception):
     pass
 
 
+class CourseNotFound(Exception):
+    pass
+
+
+class CourseNotReady(Exception):
+    pass
+
+
 @dataclass(frozen=True, slots=True)
 class QuizQuestion:
     id: uuid.UUID
@@ -37,6 +45,19 @@ class Quiz:
     class_id: uuid.UUID | None
     level: str
     questions: tuple[QuizQuestion, ...]
+
+
+@dataclass(frozen=True, slots=True)
+class Course:
+    title: str
+    class_id: uuid.UUID | None
+    concepts: dict[uuid.UUID, str]  # those its quizzes ask about, the most important first
+
+
+@dataclass(frozen=True, slots=True)
+class ProfileGroup:
+    members: tuple[int, ...]  # positions in the list of profiles sent
+    scores: list[float]
 
 
 @dataclass(frozen=True, slots=True)
@@ -86,6 +107,79 @@ class ServiceClients:
         except (httpx.HTTPError, KeyError, ValueError) as exc:
             log.warning("content-service call failed", extra={"error": repr(exc)[:200]})
             raise ServiceUnavailable("content-service") from exc
+
+    async def course(self, course_id: uuid.UUID) -> Course:
+        try:
+            resp = await self.client.get(
+                f"{self.content_url}/internal/courses/{course_id}", headers=self.headers
+            )
+            if resp.status_code == 404:
+                raise CourseNotFound
+            resp.raise_for_status()
+            data = resp.json()
+            return Course(
+                title=data["title"],
+                class_id=uuid.UUID(data["class_id"]) if data["class_id"] else None,
+                concepts={uuid.UUID(c["id"]): c["name"] for c in data["concepts"]},
+            )
+        except (httpx.HTTPError, KeyError, ValueError) as exc:
+            log.warning("content-service call failed", extra={"error": repr(exc)[:200]})
+            raise ServiceUnavailable("content-service") from exc
+
+    async def write_exam(
+        self, exam_id: uuid.UUID, course_id: uuid.UUID, class_id: uuid.UUID, levels: list[str]
+    ) -> None:
+        """Have the questions written; content-service checks that the course is the class's."""
+        body = {
+            "exam_id": str(exam_id),
+            "course_id": str(course_id),
+            "class_id": str(class_id),
+            "levels": levels,
+        }
+        try:
+            resp = await self.client.post(
+                f"{self.content_url}/internal/exams", json=body, headers=self.headers
+            )
+            if resp.status_code == 404:
+                raise CourseNotFound
+            if resp.status_code == 409:
+                raise CourseNotReady
+            resp.raise_for_status()
+        except httpx.HTTPError as exc:
+            log.warning("content-service call failed", extra={"error": repr(exc)[:200]})
+            raise ServiceUnavailable("content-service") from exc
+
+    async def exam_questions(self, exam_id: uuid.UUID) -> tuple[str, list[dict[str, Any]]]:
+        """("writing" | "ready" | "failed", the questions with their answers)."""
+        try:
+            resp = await self.client.get(
+                f"{self.content_url}/internal/exams/{exam_id}", headers=self.headers
+            )
+            if resp.status_code == 404:  # the lesson was deleted
+                return "failed", []
+            resp.raise_for_status()
+            data = resp.json()
+            return data["status"], data["questions"]
+        except (httpx.HTTPError, KeyError, ValueError) as exc:
+            log.warning("content-service call failed", extra={"error": repr(exc)[:200]})
+            raise ServiceUnavailable("content-service") from exc
+
+    async def groups(self, profiles: Sequence[Sequence[float]]) -> list[ProfileGroup]:
+        """Students with similar profiles, the largest group first. No ids are sent."""
+        try:
+            resp = await self.client.post(
+                f"{self.inference_url}/predict/groups",
+                json={"profiles": [list(p) for p in profiles]},
+                headers=self.headers,
+            )
+            resp.raise_for_status()
+            return [
+                ProfileGroup(tuple(g["members"]), [float(s) for s in g["scores"]])
+                for g in resp.json()["groups"]
+            ]
+        except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
+            log.warning("inference-service call failed", extra={"error": repr(exc)[:200]})
+            raise ServiceUnavailable("inference-service") from exc
 
     async def erase_owner(self, user_id: uuid.UUID) -> None:
         try:

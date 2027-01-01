@@ -2,7 +2,7 @@ import uuid
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, EmailStr, Field, field_validator
+from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, field_validator
 
 from core_service.learning import NextStep
 from core_service.models import ApiKeyScope
@@ -159,6 +159,12 @@ class ClassOut(BaseModel):
 
 class ClassDetail(ClassOut):
     members: list[MemberOut] | None = None  # teacher only
+    my_scores: list[float] | None = None  # a student's own profile: content-service routes on it
+
+
+class ClassGroup(BaseModel):
+    scores: list[float]
+    members: list[uuid.UUID]
 
 
 class ClassProfileOut(BaseModel):
@@ -166,6 +172,38 @@ class ClassProfileOut(BaseModel):
     scores: list[float]
     members: int
     profiles: int  # members who took the MI test
+    groups: list[ClassGroup]  # the largest first; one when the class does not split
+
+
+class CellOut(BaseModel):
+    """One concept at one level, over the students who answered it."""
+
+    mastery: float
+    students: int
+
+
+class ConceptRow(BaseModel):
+    concept_id: uuid.UUID
+    concept: str
+    levels: dict[Level, CellOut]
+
+
+class StudentRow(BaseModel):
+    id: uuid.UUID
+    email: str
+    status: Literal["not_started", "behind", "on_track"]
+    mastery: float | None
+    answered: int
+    last_answer: datetime | None
+    mastered: list[Level]
+    weakest: str | None  # the concept to help them with
+
+
+class ClassMasteryOut(BaseModel):
+    course_id: uuid.UUID
+    title: str
+    concepts: list[ConceptRow]
+    students: list[StudentRow]  # those who need help first
 
 
 # --- learning loop ---------------------------------------------------------------------------
@@ -246,6 +284,80 @@ class ReviewOut(BaseModel):
     mastery: float
     box: int
     due_at: datetime
+
+
+# --- exams -----------------------------------------------------------------------------------
+
+
+class ExamIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    course_id: uuid.UUID
+    title: str = Field(min_length=1, max_length=200)
+    levels: list[Level] = Field(min_length=1, max_length=4)
+
+
+class PublishIn(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    due_at: AwareDatetime
+    dropped: list[uuid.UUID] = Field(default=[], max_length=48)  # questions left out
+
+
+class ExamAnswersIn(BaseModel):
+    """A question left out is left blank, and counts as wrong."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    answers: list[AnswerIn] = Field(max_length=48)
+
+
+ExamStatus = Literal[
+    "draft",  # the teacher is preparing it
+    "open",
+    "submitted",  # by this student; the results come after the deadline
+    "closed",
+]
+
+
+class ExamOut(BaseModel):
+    id: uuid.UUID
+    class_id: uuid.UUID
+    course_id: uuid.UUID
+    title: str
+    levels: list[Level]
+    status: ExamStatus
+    due_at: datetime | None
+    total: int
+    score: int | None = None  # the student's own, after the deadline
+    submissions: int | None = None  # teacher only
+
+
+class ExamQuestionOut(BaseModel):
+    id: uuid.UUID
+    level: Level
+    concept: str
+    stem: str
+    options: list[str]
+    # Teacher, or after the deadline.
+    correct: int | None = None
+    explanation: str | None = None
+    page: int | None = None
+    choice: int | None = None  # the student's own, after the deadline
+    right: int | None = None  # teacher: how many students had it right
+
+
+class ExamResult(BaseModel):
+    user_id: uuid.UUID
+    email: str
+    score: int
+    submitted_at: datetime
+
+
+class ExamDetail(ExamOut):
+    writing: Literal["writing", "ready", "failed"] = "ready"  # the questions of a draft
+    questions: list[ExamQuestionOut]
+    results: list[ExamResult] | None = None  # teacher only
 
 
 class OutcomeOut(BaseModel):

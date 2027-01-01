@@ -3,6 +3,7 @@
 import enum
 import uuid
 from datetime import datetime
+from typing import Any
 
 from sqlalchemy import (
     BigInteger,
@@ -44,6 +45,7 @@ class ApiKeyScope(enum.StrEnum):
     MODELS_ADMIN = "models:admin"
     KEYS_READ = "keys:read"  # services that check keys: list the active key hashes
     QUIZ_READ = "quiz:read"  # core-service only: quiz answers from content-service
+    EXAMS_WRITE = "exams:write"  # core-service only: have exam questions written
     OWNERS_DELETE = "owners:delete"  # core-service only: erase a deleted account's courses
     OUTCOMES_READ = "outcomes:read"  # monitoring: what really happened after a prediction
 
@@ -171,6 +173,7 @@ class Mastery(Base):
         CheckConstraint("p >= 0 AND p <= 1", name="p"),
         CheckConstraint("box BETWEEN 1 AND 4", name="box"),
         Index("ix_mastery_user_id_due_at", "user_id", "due_at"),
+        Index("ix_mastery_course_id", "course_id"),
     )
 
     user_id: Mapped[uuid.UUID] = _owner(primary_key=True)
@@ -197,6 +200,41 @@ class LevelMastered(Base):
     course_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
     dikw_level: Mapped[str] = mapped_column(String(16), primary_key=True)
     mastered_at: Mapped[datetime] = _ts(server_default=func.now())
+
+
+class Exam(Base):
+    """An exam of one class on one of its lessons (F19). A draft until it has a deadline.
+
+    ``questions`` is copied from content-service, answers included, when it is published: a class
+    sitting an exam then depends on this service only, and nothing can change under it.
+    """
+
+    __tablename__ = "exams"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    class_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("classes.id", ondelete="CASCADE"), index=True
+    )
+    course_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    title: Mapped[str] = mapped_column(String(200))
+    levels: Mapped[list[str]] = mapped_column(ARRAY(String(16)))
+    questions: Mapped[list[dict[str, Any]]] = mapped_column(JSONB, default=list)
+    due_at: Mapped[datetime | None] = _ts(nullable=True)
+    created_at: Mapped[datetime] = _ts(server_default=func.now())
+
+
+class ExamSubmission(Base):
+    """One per student and exam: the primary key is what makes it a single attempt."""
+
+    __tablename__ = "exam_submissions"
+
+    exam_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("exams.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = _owner(primary_key=True, index=True)
+    score: Mapped[int] = mapped_column(Integer)
+    answers: Mapped[dict[str, int]] = mapped_column(JSONB)  # question id -> choice; blanks absent
+    submitted_at: Mapped[datetime] = _ts(server_default=func.now())
 
 
 class PredictionOutcome(Base):

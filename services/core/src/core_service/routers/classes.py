@@ -4,8 +4,10 @@ Somebody else's class is reported as missing, never as forbidden, so ids cannot 
 """
 
 import io
+import logging
 import secrets
 import uuid
+from collections import defaultdict
 
 import segno
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -14,11 +16,32 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from core_service.clients import CourseNotFound, ServiceUnavailable
 from core_service.db import SessionDep
-from core_service.deps import CurrentUser, SettingsDep
-from core_service.learning import average_profile
-from core_service.models import Classroom, Membership, MIProfile, Role, User
-from core_service.schemas import ClassDetail, ClassIn, ClassOut, ClassProfileOut, JoinIn
+from core_service.deps import ClientsDep, CurrentUser, SettingsDep
+from core_service.learning import LEVELS, average_profile, next_step, student_status
+from core_service.models import (
+    Attempt,
+    Classroom,
+    LevelMastered,
+    Mastery,
+    Membership,
+    MIProfile,
+    Role,
+    User,
+)
+from core_service.schemas import (
+    CellOut,
+    ClassDetail,
+    ClassGroup,
+    ClassIn,
+    ClassMasteryOut,
+    ClassOut,
+    ClassProfileOut,
+    ConceptRow,
+    JoinIn,
+    StudentRow,
+)
 from prizma_common.auth import require_role
 
 router = APIRouter(prefix="/classes", tags=["classes"])
@@ -26,6 +49,9 @@ router = APIRouter(prefix="/classes", tags=["classes"])
 # No 0/O, 1/I/L: the code is read aloud and typed from a board.
 CODE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 CODE_LENGTH = 8
+MAX_PROFILES = 500  # what inference-service groups at once
+
+log = logging.getLogger(__name__)
 
 
 def new_join_code() -> str:
@@ -127,7 +153,10 @@ async def get_class(class_id: uuid.UUID, user: CurrentUser, session: SessionDep)
         if not await is_in_class(class_id, user.id, session):
             raise _not_found()
         count = await _member_count(class_id, session)
-        return ClassDetail(**_class_out(room, user, count).model_dump())
+        mine = await session.get(MIProfile, user.id)
+        return ClassDetail(
+            **_class_out(room, user, count).model_dump(), my_scores=mine.scores if mine else None
+        )
     rows = await session.execute(
         select(User.id, User.email, Membership.joined_at, MIProfile.user_id.is_not(None))
         .join(Membership, Membership.user_id == User.id)
@@ -144,22 +173,132 @@ async def get_class(class_id: uuid.UUID, user: CurrentUser, session: SessionDep)
 
 @router.get("/{class_id}/profile", response_model=ClassProfileOut)
 async def class_profile(
-    class_id: uuid.UUID, user: CurrentUser, session: SessionDep
+    class_id: uuid.UUID, user: CurrentUser, session: SessionDep, clients: ClientsDep
 ) -> ClassProfileOut:
-    """The class average: what the shared lesson is adapted to. Teacher only."""
+    """The class average and its groups (F17): what a shared lesson is adapted to. Teacher only.
+    Without inference-service the class is one group, as it was before groups existed."""
     await taught_class(class_id, user, session)
-    profiles = list(
-        await session.scalars(
-            select(MIProfile.scores)
+    rows = (
+        await session.execute(
+            select(MIProfile.user_id, MIProfile.scores)
             .join(Membership, Membership.user_id == MIProfile.user_id)
             .where(Membership.class_id == class_id)
+            .order_by(Membership.joined_at, MIProfile.user_id)
+            .limit(MAX_PROFILES)
         )
-    )
+    ).all()
+    ids, profiles = [r[0] for r in rows], [r[1] for r in rows]
+    average = average_profile(profiles)
+    groups = [ClassGroup(scores=average, members=ids)]
+    if profiles:
+        try:
+            groups = [
+                ClassGroup(scores=g.scores, members=[ids[i] for i in g.members])
+                for g in await clients.groups(profiles)
+            ]
+        except ServiceUnavailable:
+            log.warning("class not grouped", extra={"class_id": str(class_id)})
     return ClassProfileOut(
         class_id=class_id,
-        scores=average_profile(profiles),
+        scores=average,
         members=await _member_count(class_id, session),
         profiles=len(profiles),
+        groups=groups,
+    )
+
+
+@router.get("/{class_id}/courses/{course_id}/mastery", response_model=ClassMasteryOut)
+async def class_mastery(
+    class_id: uuid.UUID,
+    course_id: uuid.UUID,
+    user: CurrentUser,
+    session: SessionDep,
+    clients: ClientsDep,
+) -> ClassMasteryOut:
+    """The teacher's dashboard (F18): mastery per concept and per student, for one shared lesson.
+    Only lessons of this class: what students do with their own PDFs is theirs."""
+    await taught_class(class_id, user, session)
+    missing = HTTPException(status.HTTP_404_NOT_FOUND, "Lesson not found")
+    try:
+        course = await clients.course(course_id)
+    except CourseNotFound:
+        raise missing from None
+    except ServiceUnavailable:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Lessons are unavailable, try again shortly"
+        ) from None
+    if course.class_id != class_id:
+        raise missing
+    members = select(Membership.user_id).where(Membership.class_id == class_id)
+    marks = list(
+        await session.scalars(
+            select(Mastery).where(Mastery.course_id == course_id, Mastery.user_id.in_(members))
+        )
+    )
+    activity = {
+        who: (count, last)
+        for who, count, last in await session.execute(
+            select(Attempt.user_id, func.count(), func.max(Attempt.created_at))
+            .where(Attempt.course_id == course_id, Attempt.user_id.in_(members))
+            .group_by(Attempt.user_id)
+        )
+    }
+    mastered: dict[uuid.UUID, set[str]] = defaultdict(set)
+    for who, level in await session.execute(
+        select(LevelMastered.user_id, LevelMastered.dikw_level).where(
+            LevelMastered.course_id == course_id, LevelMastered.user_id.in_(members)
+        )
+    ):
+        mastered[who].add(level)
+    people = await session.execute(
+        select(User.id, User.email)
+        .join(Membership, Membership.user_id == User.id)
+        .where(Membership.class_id == class_id)
+    )
+
+    cells: dict[tuple[uuid.UUID, str], list[float]] = defaultdict(list)
+    by_student: dict[uuid.UUID, list[Mastery]] = defaultdict(list)
+    names = dict(course.concepts)
+    for m in marks:
+        cells[m.concept_id, m.dikw_level].append(m.p)
+        by_student[m.user_id].append(m)
+        names.setdefault(m.concept_id, m.concept)
+    students = []
+    for who, email in people:
+        own = by_student[who]
+        mean = sum(m.p for m in own) / len(own) if own else None
+        answered, last = activity.get(who, (0, None))
+        low = min(own, key=lambda m: m.p, default=None)
+        students.append(
+            StudentRow(
+                id=who,
+                email=email,
+                status=student_status(mean),
+                mastery=None if mean is None else round(mean, 3),
+                answered=answered,
+                last_answer=last,
+                mastered=[lv for lv in LEVELS if lv in mastered[who]],
+                weakest=low.concept if low and next_step(low.p) != "advance" else None,
+            )
+        )
+    order = {"behind": 0, "not_started": 1, "on_track": 2}
+    students.sort(key=lambda s: (order[s.status], s.mastery or 0, s.email))
+    return ClassMasteryOut(
+        course_id=course_id,
+        title=course.title,
+        concepts=[
+            ConceptRow(
+                concept_id=concept_id,
+                concept=name,
+                levels={
+                    lv: CellOut(mastery=round(sum(found) / len(found), 3), students=len(found))
+                    for lv in LEVELS
+                    if (found := cells.get((concept_id, lv)))
+                },
+            )
+            for concept_id, name in names.items()
+        ],
+        students=students,
     )
 
 

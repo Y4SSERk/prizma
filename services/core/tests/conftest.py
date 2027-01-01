@@ -119,6 +119,10 @@ class FakeServices:
     def __init__(self) -> None:
         self.quizzes: dict[str, dict] = {}
         self.erased: list[str] = []
+        self.courses: dict[str, dict] = {}
+        self.exams: dict[str, dict] = {}  # exam id -> what content-service was asked
+        self.exam_status = "ready"
+        self.groups: list[list[int]] | None = None  # None: everybody in one group
         self.content_down = False
         self.inference_down = False
         self.mastery: float | None = None  # fixed answer; None: the share correct on the concept
@@ -159,6 +163,44 @@ class FakeServices:
         self.quizzes[quiz["id"]] = quiz
         return quiz
 
+    def add_course(self, class_id: str | None, *concepts: str, status: str = "ready") -> str:
+        course_id = str(uuid.uuid4())
+        self.courses[course_id] = {
+            "id": course_id,
+            "title": "Photosynthesis",
+            "status": status,
+            "class_id": class_id,
+            "concepts": [{"id": str(uuid.uuid4()), "name": c} for c in concepts],
+        }
+        return course_id
+
+    def _write_exam(self, body: dict) -> httpx.Response:
+        course = self.courses.get(body["course_id"])
+        if course is None or course["class_id"] != body["class_id"]:
+            return httpx.Response(404)
+        if course["status"] != "ready":
+            return httpx.Response(409)
+        self.exams[body["exam_id"]] = {
+            "questions": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "quiz_id": str(uuid.uuid5(uuid.NAMESPACE_OID, body["exam_id"] + level)),
+                    "level": level,
+                    "concept_id": c["id"],
+                    "concept": c["name"],
+                    "stem": f"{level} {c['name']} {n}?",
+                    "options": ["a", "b", "c", "d"],
+                    "correct": 1,
+                    "explanation": f"because {c['name']}",
+                    "page": 2,
+                }
+                for level in body["levels"]
+                for c in course["concepts"]
+                for n in range(2)
+            ]
+        }
+        return httpx.Response(202, json={"queued": len(body["levels"])})
+
     def handler(self, request: httpx.Request) -> httpx.Response:
         content = request.url.host == "content"
         if self.content_down if content else self.inference_down:
@@ -169,6 +211,29 @@ class FakeServices:
         if request.method == "DELETE":
             self.erased.append(last)
             return httpx.Response(204)
+        if content and "/internal/courses/" in request.url.path:
+            course = self.courses.get(last)
+            return httpx.Response(200, json=course) if course else httpx.Response(404)
+        if content and request.method == "POST":
+            return self._write_exam(json.loads(request.content))
+        if content and "/internal/exams/" in request.url.path:
+            exam = self.exams.get(last)
+            if exam is None:
+                return httpx.Response(404)
+            return httpx.Response(200, json=exam | {"status": self.exam_status})
+        if last == "groups":
+            profiles = json.loads(request.content)["profiles"]
+            groups = self.groups or [list(range(len(profiles)))]
+            out = [
+                {
+                    "members": g,
+                    "scores": [
+                        sum(c) / len(g) for c in zip(*(profiles[i] for i in g), strict=False)
+                    ],
+                }
+                for g in groups
+            ]
+            return httpx.Response(200, json={"groups": out, "bic": [0.0], "silhouette": None})
         if content:
             quiz = self.quizzes.get(last)
             return httpx.Response(200, json=quiz) if quiz else httpx.Response(404)

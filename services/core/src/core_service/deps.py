@@ -2,12 +2,13 @@
 
 import uuid
 from datetime import UTC, datetime
-from typing import Annotated
+from typing import Annotated, Any
 
 from fastapi import Depends, HTTPException, Request, Security, status
 from fastapi.security import APIKeyHeader
 from sqlalchemy import select
 
+from core_service.clients import ServiceClients
 from core_service.config import CoreSettings
 from core_service.db import SessionDep
 from core_service.models import ApiKey, User
@@ -23,6 +24,16 @@ def get_issuer(request: Request) -> TokenIssuer:
     return request.app.state.token_issuer
 
 
+def get_clients(request: Request) -> ServiceClients:
+    return request.app.state.clients
+
+
+def get_graph(request: Request) -> Any:
+    return request.app.state.assessment
+
+
+ClientsDep = Annotated[ServiceClients, Depends(get_clients)]
+GraphDep = Annotated[Any, Depends(get_graph)]
 SettingsDep = Annotated[CoreSettings, Depends(get_settings_dep)]
 IssuerDep = Annotated[TokenIssuer, Depends(get_issuer)]
 

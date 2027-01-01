@@ -2,18 +2,19 @@
 
 import uuid
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import Integer, cast, func, select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from core_service.assessment import AssessmentState, ConceptResult
+from core_service.assessment import AssessmentState, ConceptResult, Graded
 from core_service.clients import Quiz, QuizNotFound, ServiceClients, ServiceUnavailable
 from core_service.db import SessionDep
-from core_service.deps import CurrentUser, SettingsDep, require_api_key
+from core_service.deps import ClientsDep, CurrentUser, GraphDep, SettingsDep, require_api_key
 from core_service.learning import LEVELS, level_unlocked, next_review, next_step
 from core_service.models import (
     ApiKeyScope,
@@ -41,18 +42,6 @@ from prizma_common.kt import skill_prior
 router = APIRouter(tags=["learning"])
 
 
-def get_clients(request: Request) -> ServiceClients:
-    return request.app.state.clients
-
-
-def get_graph(request: Request) -> Any:
-    return request.app.state.assessment
-
-
-ClientsDep = Annotated[ServiceClients, Depends(get_clients)]
-GraphDep = Annotated[Any, Depends(get_graph)]
-
-
 async def _fetch_quiz(quiz_id: uuid.UUID, user: User, clients: ServiceClients, session) -> Quiz:
     missing = HTTPException(status.HTTP_404_NOT_FOUND, "Quiz not found")
     try:
@@ -71,7 +60,9 @@ async def _fetch_quiz(quiz_id: uuid.UUID, user: User, clients: ServiceClients, s
     return quiz
 
 
-async def _mastered(session: AsyncSession, user_id: uuid.UUID, course_id: uuid.UUID) -> set[str]:
+async def mastered_levels(
+    session: AsyncSession, user_id: uuid.UUID, course_id: uuid.UUID
+) -> set[str]:
     return set(
         await session.scalars(
             select(LevelMastered.dikw_level).where(
@@ -79,6 +70,11 @@ async def _mastered(session: AsyncSession, user_id: uuid.UUID, course_id: uuid.U
             )
         )
     )
+
+
+async def lock_learner(session: AsyncSession, user_id: uuid.UUID) -> None:
+    """One submission at a time per learner: two tabs must not read the same history."""
+    await session.execute(select(User.id).where(User.id == user_id).with_for_update())
 
 
 async def _can_preview(quiz: Quiz, user: User, session: AsyncSession) -> bool:
@@ -162,36 +158,37 @@ async def _save_mastery(
     await session.flush()
 
 
-@router.post("/attempts", status_code=status.HTTP_201_CREATED, response_model=AttemptOut)
-async def submit_attempt(
-    body: AttemptIn,
-    user: CurrentUser,
-    session: SessionDep,
-    settings: SettingsDep,
-    clients: ClientsDep,
-    graph: GraphDep,
-) -> AttemptOut:
-    quiz = await _fetch_quiz(body.quiz_id, user, clients, session)
-    answers = _check_answers(quiz, body)
-    # One submission at a time per learner: two tabs must not read the same history.
-    await session.execute(select(User.id).where(User.id == user.id).with_for_update())
-    mastered = await _mastered(session, user.id, quiz.course_id)
-    if not level_unlocked(quiz.level, mastered) and not await _can_preview(quiz, user, session):
-        raise HTTPException(
-            status.HTTP_403_FORBIDDEN, "Pass the quizzes of the levels before this one first"
-        )
+@dataclass(frozen=True, slots=True)
+class Recorded:
+    submission_id: uuid.UUID
+    graded: list[Graded]
+    concepts: list[ConceptResult]
+    level_mastery: float
+    unlocked: str | None  # the level these answers opened
 
+
+async def record_answers(
+    session: AsyncSession,
+    user: User,
+    quiz: Quiz,
+    answers: dict[uuid.UUID, int],
+    mastered: set[str],
+    graph: Any,
+    history_limit: int,
+) -> Recorded:
+    """Grade, store the attempts, update mastery and open the next level. Used by quizzes and
+    exams; the caller holds the learner's lock and commits."""
     state: AssessmentState = await graph.ainvoke(
         {
             "quiz": quiz,
             "answers": answers,
-            "history": await _history(session, user.id, settings.history_limit),
+            "history": await _history(session, user.id, history_limit),
             "priors": await _priors(session, quiz, user.id),
         }
     )
     graded, results = state["graded"], state["concepts"]
 
-    submission_id, now = uuid.uuid4(), datetime.now(UTC)
+    submission_id = uuid.uuid4()
     for g in graded:  # one by one: seq must follow the order of the questions
         session.add(
             Attempt(
@@ -207,7 +204,7 @@ async def submit_attempt(
             )
         )
         await session.flush()
-    await _save_mastery(session, user, quiz, results, now)
+    await _save_mastery(session, user, quiz, results, datetime.now(UTC))
 
     level_mastery = float(
         await session.scalar(
@@ -228,13 +225,37 @@ async def submit_attempt(
             if level_unlocked(lv, now_mastered) and not level_unlocked(lv, mastered)
         )
         unlocked = next(opened, None)
+    return Recorded(submission_id, graded, results, level_mastery, unlocked)
+
+
+@router.post("/attempts", status_code=status.HTTP_201_CREATED, response_model=AttemptOut)
+async def submit_attempt(
+    body: AttemptIn,
+    user: CurrentUser,
+    session: SessionDep,
+    settings: SettingsDep,
+    clients: ClientsDep,
+    graph: GraphDep,
+) -> AttemptOut:
+    quiz = await _fetch_quiz(body.quiz_id, user, clients, session)
+    answers = _check_answers(quiz, body)
+    await lock_learner(session, user.id)
+    mastered = await mastered_levels(session, user.id, quiz.course_id)
+    if not level_unlocked(quiz.level, mastered) and not await _can_preview(quiz, user, session):
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Pass the quizzes of the levels before this one first"
+        )
+
+    done = await record_answers(
+        session, user, quiz, answers, mastered, graph, settings.history_limit
+    )
     await session.commit()
 
     return AttemptOut(
-        submission_id=submission_id,
+        submission_id=done.submission_id,
         course_id=quiz.course_id,
-        score=sum(g.correct for g in graded),
-        total=len(graded),
+        score=sum(g.correct for g in done.graded),
+        total=len(done.graded),
         answers=[
             AnswerOut(
                 question_id=g.question.id,
@@ -242,7 +263,7 @@ async def submit_attempt(
                 page=g.question.page,
                 explanation=g.question.explanation if g.correct else None,
             )
-            for g in graded
+            for g in done.graded
         ],
         concepts=[
             ConceptMastery(
@@ -251,13 +272,15 @@ async def submit_attempt(
                 mastery=round(r.estimate.p, 3),
                 next_step=r.next_step,
             )
-            for r in results
+            for r in done.concepts
         ],
         level=LevelResult(
-            level=quiz.level, mastery=round(level_mastery, 3), next_step=next_step(level_mastery)
+            level=quiz.level,
+            mastery=round(done.level_mastery, 3),
+            next_step=next_step(done.level_mastery),
         ),
-        unlocked_level=unlocked,
-        model_version=results[0].estimate.model_version,
+        unlocked_level=done.unlocked,
+        model_version=done.concepts[0].estimate.model_version,
     )
 
 

@@ -54,6 +54,13 @@ def average_profile(profiles: Sequence[Sequence[float]]) -> list[float]:
     return [round(sum(column) / len(profiles), 4) for column in zip(*profiles, strict=True)]
 
 
+def student_status(mastery: float | None) -> Literal["not_started", "behind", "on_track"]:
+    """How a student is doing on a lesson, for the teacher."""
+    if mastery is None:
+        return "not_started"
+    return "behind" if mastery < REMEDIATE_BELOW else "on_track"
+
+
 def next_step(mastery: float) -> NextStep:
     if mastery < REMEDIATE_BELOW:
         return "remediate"
