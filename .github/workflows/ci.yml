@@ -30,7 +30,7 @@ jobs:
         id: filter
         with:
           filters: |
-            shared: ['libs/**', 'pyproject.toml', 'uv.lock', '.dockerignore', '.github/workflows/ci.yml']
+            shared: ['libs/**', 'scripts/smoke.py', 'pyproject.toml', 'uv.lock', '.dockerignore', '.github/workflows/ci.yml']
             core: ['services/core/**']
             content: ['services/content/**']
             inference: ['services/inference/**']

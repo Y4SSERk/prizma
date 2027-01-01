@@ -162,9 +162,10 @@ class Smoke:
             self.check(f"refused: {name}", got == status, f"got {got}, wanted {status}")
 
     def run(self, pdf: bytes, full: bool) -> None:
-        student, teacher = self.account("student"), self.account("teacher")
-        people = [student, teacher]
+        people: list[str] = []
         try:
+            people.append(student := self.account("student"))
+            people.append(teacher := self.account("teacher"))
             items = self.get("/core/mi-test", student)["items"]
             answers = {i["id"]: 2 for i in items}
             answers |= {i: 5 for i in answers if i.startswith(("linguistic", "logical", "spatial"))}
@@ -221,9 +222,18 @@ class Smoke:
                 self.costs(student, made, pdf)
         finally:
             for who in people:
-                body = {"password": PASSWORD}
-                gone = self.call("DELETE", "/core/users/me", who, json=body)
-                self.check("account erased", gone.status_code == 204, gone.text[:200])
+                self.erase(who)
+
+    def erase(self, who: str) -> None:
+        """A failure is reported, and does not keep the next account from being erased."""
+        try:
+            gone = self.call("DELETE", "/core/users/me", who, json={"password": PASSWORD})
+            ok, detail = gone.status_code == 204, gone.text[:200]
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            ok, detail = False, repr(exc)[:200]
+        name = "account erased"
+        if self.report["checks"].get(name, True) is True:  # keep the first failure
+            self.check(name, ok, detail)
 
     def costs(self, student: str, made: dict[str, str], pdf: bytes) -> None:
         """Read every section (Data + Information) one after the other, then the same PDF again."""
@@ -278,7 +288,7 @@ def main() -> int:
         smoke = Smoke(client, args.timeout, args.reading)
         try:
             smoke.run(pdf, full=not args.quick)
-        except (httpx.HTTPError, TimeoutError, KeyError) as exc:
+        except (httpx.HTTPError, TimeoutError, KeyError, ValueError) as exc:  # bad JSON too
             smoke.check("run", False, repr(exc)[:300])
     print(json.dumps(smoke.report, indent=1))
     return 0 if all(v is True for v in smoke.report["checks"].values()) else 1
