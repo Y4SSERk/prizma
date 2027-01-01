@@ -14,7 +14,7 @@ from langgraph.graph import END, START, StateGraph
 
 from content_service.cache import Cache, CachedResponse, sha256_hex
 from content_service.pipeline.analysis import Candidate, extract_candidates
-from content_service.pipeline.chunking import ChunkData, build_chunks, to_blocks
+from content_service.pipeline.chunking import ChunkData, lesson_chunks, to_blocks
 from content_service.pipeline.llm import LLMClient, LLMUnavailable
 from content_service.pipeline.pdf import Page, extract_pages
 from content_service.pipeline.refine import (
@@ -59,7 +59,7 @@ async def parse(state: PipelineState) -> PipelineState:
 
 async def chunk(state: PipelineState) -> PipelineState:
     start = time.perf_counter()
-    chunks = await asyncio.to_thread(lambda: build_chunks(to_blocks(state["pages"])))
+    chunks = await asyncio.to_thread(lambda: lesson_chunks(to_blocks(state["pages"])))
     return {"chunks": chunks, "timings": _timed(state, "chunk", start)}
 
 

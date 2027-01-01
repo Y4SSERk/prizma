@@ -15,6 +15,7 @@ import logging
 import re
 import time
 from collections.abc import Callable
+from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
@@ -24,6 +25,11 @@ import orjson
 log = logging.getLogger(__name__)
 
 T = TypeVar("T")
+
+# Set while filling in the rest of a lesson nobody is waiting for. Such calls leave room in the rate
+# window for one urgent call: the first section of a level a learner just opened, or a quiz.
+background: ContextVar[bool] = ContextVar("background", default=False)
+URGENT_RESERVE = 3000  # tokens: one section in, three formats out
 
 DEFAULT_MAX_WAIT = 5.0  # seconds a caller is willing to wait for a rate window by default
 
@@ -78,7 +84,9 @@ class LLMCall:
 class RateState:
     """Last-seen rate-limit window of one endpoint (monotonic clock)."""
 
+    limit_tokens: int | None = None
     remaining_tokens: int | None = None
+    seen_at: float = 0.0
     tokens_reset_at: float = 0.0
     remaining_requests: int | None = None
     requests_reset_at: float = 0.0
@@ -88,13 +96,26 @@ class RateState:
         if self.remaining_requests is not None and self.remaining_requests < 1:
             waits.append(self.requests_reset_at - now)
         if self.remaining_tokens is not None and self.remaining_tokens < tokens_needed:
-            waits.append(self.tokens_reset_at - now)
+            waits.append(self._refill(tokens_needed) - now)
         return max(waits)
+
+    def _refill(self, tokens_needed: int) -> float:
+        """When enough tokens are back. The bucket refills steadily and the reset time is when it
+        is full, so a call that needs part of it can go much earlier."""
+        if self.limit_tokens is None or self.remaining_tokens is None:
+            return self.tokens_reset_at
+        empty = self.limit_tokens - self.remaining_tokens
+        wanted = min(tokens_needed, self.limit_tokens) - self.remaining_tokens
+        if empty <= 0:
+            return self.seen_at
+        return self.seen_at + (self.tokens_reset_at - self.seen_at) * wanted / empty
 
     def update(self, headers: httpx.Headers, now: float) -> None:
         tokens = _int(headers.get("x-ratelimit-remaining-tokens"))
         if tokens is not None:
             self.remaining_tokens = tokens
+            self.limit_tokens = _int(headers.get("x-ratelimit-limit-tokens"))
+            self.seen_at = now
             self.tokens_reset_at = now + (_duration(headers.get("x-ratelimit-reset-tokens")) or 0)
         requests = _int(headers.get("x-ratelimit-remaining-requests"))
         if requests is not None:
@@ -201,6 +222,9 @@ class LLMClient:
         # system prompt is a stable prefix the provider caches, and cached tokens do not count
         # toward rate limits; underestimating costs at most one short 429 wait.
         needed = len(user) // 4 + max_tokens // 4
+
+        if background.get():
+            needed += URGENT_RESERVE
 
         wait = rate.wait_for(needed, self.clock())
         if wait > max_wait:

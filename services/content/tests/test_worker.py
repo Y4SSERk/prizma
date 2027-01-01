@@ -8,7 +8,8 @@ from sqlalchemy import select, update
 
 from content_service import jobqueue
 from content_service.cache import DbCache
-from content_service.models import Course, Job, LLMCacheEntry
+from content_service.erase import erase_courses
+from content_service.models import AdaptedOutput, Course, Job, LLMCacheEntry
 from content_service.pipeline.generate import FormatGenerator
 from content_service.pipeline.graph import build_graph
 from content_service.processing import process_course
@@ -210,6 +211,44 @@ async def test_retry_is_idempotent(api, sample_pdf, worker_factory, sessionmaker
     assert len(chunks) == 4
     overview = (await api.client.get(f"/lessons/{body['course_id']}", headers=h)).json()
     assert [s["ord"] for s in overview["sections"]] == list(range(len(overview["sections"])))
+
+
+@pytest.mark.parametrize("crash", [True, False])
+async def test_course_erased_while_its_job_runs(
+    api, sample_pdf, worker_factory, fake_llm, sessionmaker, session, caplog, crash
+):
+    _, body = await _upload(api, sample_pdf)
+    worker = worker_factory(fake_llm.client())
+    await worker.run_once()  # the analysis queues the formats
+    run = worker._execute
+
+    async def erase_during(job, course_id):
+        async with sessionmaker() as other:
+            await erase_courses(other, Course.id == course_id)
+            await other.commit()
+        if crash:
+            raise RuntimeError("foreign key violation")
+        async with sessionmaker() as other:  # the job goes on writing for a moment
+            other.add(
+                AdaptedOutput(
+                    cache_key="e" * 64,
+                    text_hash="e" * 64,
+                    intelligence="linguistic",
+                    dikw_level="data",
+                    prompt_version="v1",
+                    content={},
+                    model="m",
+                )
+            )
+            await other.commit()
+        return {}
+
+    worker._execute = erase_during
+    await worker.run_once()
+    worker._execute = run
+    assert await session.scalar(select(Job).where(Job.id == uuid.UUID(body["job_id"]))) is None
+    assert await session.get(AdaptedOutput, "e" * 64) is None  # nothing of the PDF is left
+    assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
 
 
 async def test_heartbeat_written(worker_factory):

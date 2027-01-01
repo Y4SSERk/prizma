@@ -17,12 +17,14 @@ from pathlib import Path
 
 import httpx
 from prometheus_client import start_http_server
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from content_service import jobqueue, metrics
 from content_service.cache import Cache, DbCache, cache_owner
 from content_service.config import ContentSettings, get_settings
 from content_service.db import make_engine, make_sessionmaker
+from content_service.erase import erase_leftovers
 from content_service.inference import InferenceClient
 from content_service.models import CourseStatus, Job
 from content_service.pipeline.generate import LEVELS, FormatGenerator
@@ -167,6 +169,8 @@ class Worker:
                 raise PdfRejected("job payload has no valid course_id")
             result = await self._execute(job, course_id)
         except RetryLater as later:
+            if await self._erased(job):
+                return
             deferrals = int((job.result or {}).get("deferrals", 0)) + 1
             if deferrals <= MAX_DEFERRALS:
                 async with self.sessionmaker() as session:
@@ -190,14 +194,29 @@ class Worker:
             await self._fail(job, course_id, f"gave up after {MAX_DEFERRALS} waits: {later}", False)
             return
         except Exception as exc:
+            if await self._erased(job):
+                return
             retryable = not isinstance(exc, PdfRejected | LookupError)
             message = str(exc) if isinstance(exc, PdfRejected) else f"{type(exc).__name__}: {exc}"
             await self._fail(job, course_id, message, retryable)
+            return
+        if await self._erased(job):
             return
         async with self.sessionmaker() as session:
             await jobqueue.complete(session, job.id, result)
         metrics.JOBS.labels(job.kind, "succeeded").inc()
         log.info("job succeeded", extra={"job_id": str(job.id), "kind": job.kind})
+
+    async def _erased(self, job: Job) -> bool:
+        """The course was deleted while its job ran: end quietly and drop what the job wrote."""
+        async with self.sessionmaker() as session:
+            if await session.scalar(select(Job.id).where(Job.id == job.id)) is not None:
+                return False
+            await erase_leftovers(session, job.owner_id)
+            await session.commit()
+        metrics.JOBS.labels(job.kind, "erased").inc()
+        log.info("job dropped, its course was erased", extra={"job_id": str(job.id)})
+        return True
 
     async def _fail(
         self, job: Job, course_id: uuid.UUID | None, message: str, retryable: bool

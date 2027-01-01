@@ -36,6 +36,21 @@ async def _erase_formats(session: AsyncSession, hashes: Sequence[str]) -> None:
     await session.execute(delete(AdaptedOutput).where(AdaptedOutput.text_hash.in_(hashes), ~in_use))
 
 
+async def erase_leftovers(session: AsyncSession, owner_id: uuid.UUID | None) -> None:
+    """What a job stored after its course was erased: texts no section uses any more."""
+    used = select(Section.id).where(
+        or_(
+            Section.text_hash == AdaptedOutput.text_hash,
+            Section.reuse_hash == AdaptedOutput.text_hash,
+        )
+    )
+    await session.execute(delete(AdaptedOutput).where(~used.exists()))
+    if owner_id is None:
+        return
+    if await session.scalar(select(Course.id).where(Course.owner_id == owner_id).limit(1)) is None:
+        await session.execute(delete(LLMCacheEntry).where(LLMCacheEntry.owner_id == owner_id))
+
+
 async def erase_owner(session: AsyncSession, owner_id: uuid.UUID) -> int:
     erased = await erase_courses(session, Course.owner_id == owner_id)
     await session.execute(delete(Job).where(Job.owner_id == owner_id))

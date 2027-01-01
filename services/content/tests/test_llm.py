@@ -253,3 +253,35 @@ def test_duration_parsing(value, seconds):
     from content_service.pipeline.llm import _duration
 
     assert _duration(value) == (pytest.approx(seconds) if seconds is not None else None)
+
+
+async def test_background_calls_leave_room_for_an_urgent_one():
+    from content_service.pipeline.llm import background
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        headers = {"x-ratelimit-remaining-tokens": "3500", "x-ratelimit-reset-tokens": "20s"}
+        return httpx.Response(200, json=_completion('{"ok": true}'), headers=headers)
+
+    fake = FakeTime()
+    llm = _client(handler, fake=fake)
+    await _ask(llm, max_wait=60)
+    token = background.set(True)
+    try:
+        await _ask(llm, max_wait=60, max_tokens=4000)
+    finally:
+        background.reset(token)
+    assert fake.slept == [20.0]  # 3,500 tokens are left, but an opened level may need them
+    await _ask(llm, max_wait=60, max_tokens=4000)
+    assert fake.slept == [20.0]  # the urgent call goes straight through
+
+
+async def test_waits_only_until_enough_tokens_are_back():
+    def handler(request: httpx.Request) -> httpx.Response:
+        headers = _limited("500", "60s") | {"x-ratelimit-limit-tokens": "8000"}
+        return httpx.Response(200, json=_completion('{"ok": true}'), headers=headers)
+
+    fake = FakeTime()
+    llm = _client(handler, fake=fake)
+    await _ask(llm, max_wait=60)
+    await _ask(llm, max_wait=60, max_tokens=8000)  # about 2,000 tokens; 125 come back a second
+    assert fake.slept == [pytest.approx(12, abs=0.5)]

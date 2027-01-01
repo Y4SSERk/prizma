@@ -28,7 +28,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from content_service.cache import Cache, FormatRow, format_key, sha256_hex
 from content_service.inference import InferenceUnavailable
 from content_service.pipeline import faithfulness
-from content_service.pipeline.llm import LLMCall, LLMClient, LLMUnavailable
+from content_service.pipeline.llm import LLMCall, LLMClient, LLMUnavailable, background
 from content_service.pipeline.refine import content_words
 from content_service.pipeline.routing import INTELLIGENCES
 
@@ -47,8 +47,12 @@ BLOCK_KINDS: tuple[str, ...] = (
     "question",
     "analogy",
 )
+# Each section costs one LLM call, whose fixed part is about as long as a short section. Long PDFs
+# get longer sections: about 10 calls whatever the length, to stay near 35K tokens a lesson.
 SECTION_MIN_TOKENS = 250
-SECTION_MAX_TOKENS = 1600
+SECTION_MERGE_LIMIT = 1400
+SECTIONS_PER_LESSON = 10
+SECTION_MAX_TOKENS = 1800
 MAX_TOKENS_PER_FORMAT = 500  # output budget per format; observed ~150-250 + low reasoning
 HOSTED = {"primary", "secondary"}
 
@@ -164,7 +168,9 @@ class SectionInput:
 
 def build_sections(chunks: Sequence[ChunkLike]) -> list[SectionInput]:
     """Group consecutive chunks: a new heading starts a section unless the current one is still
-    tiny; a section never grows past SECTION_MAX_TOKENS."""
+    small for this PDF; a section never grows past SECTION_MAX_TOKENS."""
+    share = sum(c.token_estimate for c in chunks) // SECTIONS_PER_LESSON
+    small = min(max(SECTION_MIN_TOKENS, share), SECTION_MERGE_LIMIT)
     groups: list[list[ChunkLike]] = []
     for chunk in sorted(chunks, key=lambda c: c.ord):
         if groups:
@@ -172,7 +178,7 @@ def build_sections(chunks: Sequence[ChunkLike]) -> list[SectionInput]:
             size = sum(c.token_estimate for c in current)
             new_heading = chunk.heading != current[-1].heading
             too_big = size + chunk.token_estimate > SECTION_MAX_TOKENS
-            if not too_big and not (new_heading and size >= SECTION_MIN_TOKENS):
+            if not too_big and not (new_heading and size >= small):
                 current.append(chunk)
                 continue
         groups.append([chunk])
@@ -346,8 +352,16 @@ class FormatGenerator:
         if todo and self.llm is None:
             result.missing, result.error = todo, "no LLM configured"
         elif todo:
-            async with self.semaphore:
-                await self._generate(section, intelligences, todo, concepts, keys, result)
+            args = (section, intelligences, todo, concepts, keys, result)
+            if section.ord == 0:  # what a learner opens first: never queue behind the rest
+                await self._generate(*args)
+            else:
+                async with self.semaphore:
+                    token = background.set(True)
+                    try:
+                        await self._generate(*args)
+                    finally:
+                        background.reset(token)
         result.seconds = round(time.perf_counter() - start, 2)
         return result
 

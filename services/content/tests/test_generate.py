@@ -1,3 +1,5 @@
+from types import SimpleNamespace
+
 import httpx
 import pytest
 
@@ -205,3 +207,25 @@ async def test_truncated_batches_are_split(sample_pdf, fake_llm):
     result = await gen.ensure_section(_sections(sample_pdf)[0], INTEL, ["data", "information"], [])
     assert result.generated == 6 and result.missing == []
     assert len(result.calls) == 2  # the 6 formats arrived in two halves
+
+
+def test_long_pdfs_get_longer_sections_not_more_calls():
+    def chunks(count: int) -> list[SimpleNamespace]:
+        return [
+            SimpleNamespace(
+                ord=i,
+                heading=f"Heading {i}",
+                text="text",
+                page_start=i,
+                page_end=i,
+                token_estimate=300,
+                chunk_hash=str(i),
+            )
+            for i in range(count)
+        ]
+
+    assert len(build_sections(chunks(6))) == 6  # short: one section per heading
+    long = build_sections(chunks(50))
+    assert len(long) <= 12
+    assert max(s.token_estimate for s in long) <= 1800
+    assert [o for s in long for o in s.chunk_ords] == list(range(50))  # nothing lost
