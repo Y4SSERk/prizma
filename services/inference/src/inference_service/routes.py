@@ -7,6 +7,7 @@ import numpy as np
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from prometheus_client import Histogram
 
+from inference_service.groups import group_profiles
 from inference_service.monitoring import MonitoringState
 from inference_service.onnx_models import NLI_LABELS, Embedder, NliModel
 from inference_service.prediction_log import PredictionLog, PredictionRow
@@ -17,6 +18,8 @@ from inference_service.schemas import (
     DikwPrediction,
     EmbedIn,
     EmbedOut,
+    GroupsIn,
+    GroupsOut,
     LabelsIn,
     LabelsOut,
     LoggedPrediction,
@@ -28,6 +31,7 @@ from inference_service.schemas import (
     NliIn,
     NliOut,
     NliPrediction,
+    ProfileGroup,
     ReloadOut,
 )
 from prizma_common.apikeys import CallerKey, require_key
@@ -79,7 +83,7 @@ def is_simulated(
 Simulated = Annotated[bool, Depends(is_simulated)]
 
 
-async def _timed(model: str, version: str, fn, *args) -> tuple[np.ndarray, float]:
+async def _timed(model: str, version: str, fn, *args) -> tuple[Any, float]:
     start = time.perf_counter()
     out = await asyncio.to_thread(fn, *args)
     seconds = time.perf_counter() - start
@@ -183,6 +187,20 @@ async def predict_nli(body: NliIn, nli: NliDep, log: LogDep) -> NliOut:
             for i, (label, p) in zip(ids, results, strict=True)
         ],
     )
+
+
+@router.post("/predict/groups", response_model=GroupsOut)
+async def predict_groups(body: GroupsIn) -> GroupsOut:
+    """Split a class into 1 to 3 groups of similar profiles. Not logged: profiles are personal."""
+    profiles = np.asarray(body.profiles)
+    found, _ = await _timed("groups", "gmm", group_profiles, profiles)
+    groups = []
+    for n in range(found.k):
+        members = np.flatnonzero(found.labels == n)
+        groups.append(
+            ProfileGroup(members=members.tolist(), scores=_round(profiles[members].mean(axis=0)))
+        )
+    return GroupsOut(groups=groups, bic=found.bic, silhouette=found.silhouette)
 
 
 def _round(probs: np.ndarray) -> list[float]:
