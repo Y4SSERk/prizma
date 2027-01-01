@@ -80,13 +80,19 @@ export function diagramCode(code: string): string {
   return [head, root, ...topics.map((line) => shift + line)].join("\n");
 }
 
+const ASIDE = /^(note|tip|hint|remember|example|question|answer|task|summary|warning)s?$/i;
+
+/** "Sara", "Student 2" or "Dr. Lee", not "Note" or the start of a sentence with a colon in it. */
+const isSpeaker = (who: string) =>
+  /^\p{Lu}[\p{L}\p{M}\d.'’-]*( [\p{Lu}\d][\p{L}\p{M}\d.'’-]*){0,2}$/u.test(who) && !ASIDE.test(who);
+
 /** Speakers alternate sides. A line without "Name:" has no speaker and stays on the first side. */
 export function dialogueTurns(items: string[]): { who: string; text: string; second: boolean }[] {
   const speakers: string[] = [];
   return items.map((line) => {
     const at = line.indexOf(":");
-    if (at <= 0) return { who: "", text: line.slice(at + 1).trim(), second: false };
-    const who = line.slice(0, at).trim();
+    const who = line.slice(0, Math.max(at, 0)).trim();
+    if (!isSpeaker(who)) return { who: "", text: line.replace(/^\s*:/, "").trim(), second: false };
     if (!speakers.includes(who)) speakers.push(who);
     return { who, text: line.slice(at + 1).trim(), second: speakers.indexOf(who) % 2 === 1 };
   });

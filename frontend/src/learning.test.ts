@@ -53,6 +53,15 @@ describe("generated content", () => {
       ["Sara", false],
     ]);
   });
+  it("does not take a note or a sentence with a colon for a speaker", () => {
+    const lines = ["Dr. Lee: Hi.", "Note: a tip.", "They need two things: sun and water.", "Bo: Yes."];
+    expect(dialogueTurns(lines)).toEqual([
+      { who: "Dr. Lee", text: "Hi.", second: false },
+      { who: "", text: "Note: a tip.", second: false },
+      { who: "", text: "They need two things: sun and water.", second: false },
+      { who: "Bo", text: "Yes.", second: true },
+    ]);
+  });
   it("survives an unknown intelligence", () => {
     expect(intelligence("new_one").name).toBe("new_one");
   });
