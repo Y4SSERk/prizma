@@ -111,7 +111,7 @@ services:
     depends_on:
       content:
         condition: service_healthy
-    mem_limit: 320m
+    mem_limit: 512m  # OCR of a scan: four pages at once, about 55 MB each
 
   inference:
     <<: *python-service

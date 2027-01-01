@@ -86,7 +86,7 @@ spec:
             timeoutSeconds: 5
           resources:
             requests: { cpu: 100m, memory: 160Mi }
-            limits: { memory: 320Mi }
+            limits: { memory: 512Mi }  # OCR: four pages at once
           securityContext: &locked
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true

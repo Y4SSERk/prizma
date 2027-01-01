@@ -105,6 +105,9 @@ jobs:
           path: models
           key: onnx-${{ hashFiles('scripts/fetch_models.py') }}
       - run: uv run --no-sync python scripts/fetch_models.py
+      - name: Tesseract, for the tests that read scanned pages
+        if: matrix.path == 'services/content'
+        run: sudo apt-get update -qq && sudo apt-get install -y --no-install-recommends tesseract-ocr
       - name: Tests, with at least 70% coverage on the shared library and the services
         run: |
           case "${{ matrix.path }}" in

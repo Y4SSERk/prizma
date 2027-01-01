@@ -71,7 +71,7 @@ def passages(only: set[str] | None = None) -> pd.DataFrame:
             raise SystemExit(f"{pdf['id']}: file does not match corpus.json")
         rows.extend(
             {"chunk_hash": c.chunk_hash, "pdf_id": pdf["id"], "heading": c.heading, "text": c.text}
-            for c in build_chunks(to_blocks(extract_pages(data, MAX_PAGES)))
+            for c in build_chunks(to_blocks(extract_pages(data, MAX_PAGES, visible_only=False)))
             if c.token_estimate >= cfg["sample"]["min_tokens"]
         )
     return pd.DataFrame(rows).drop_duplicates("chunk_hash")

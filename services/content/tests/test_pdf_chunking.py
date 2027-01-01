@@ -35,7 +35,7 @@ def test_rejects_too_many_pages(pdf_factory):
 
 
 def test_rejects_pdf_without_text_layer(pdf_factory):
-    with pytest.raises(PdfRejected, match="no text layer"):
+    with pytest.raises(PdfRejected, match="no readable text"):
         extract_pages(pdf_factory([[""], [""], [""]]), max_pages=80)
 
 

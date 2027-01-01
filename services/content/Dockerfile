@@ -29,6 +29,9 @@ FROM python:3.11-slim AS runtime
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
+# Reads scanned pages; English only, its data comes with the package.
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr \
+    && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 10001 --no-create-home app
 COPY --from=builder /app/.venv /app/.venv
 WORKDIR /app
