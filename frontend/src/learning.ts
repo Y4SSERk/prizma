@@ -151,3 +151,12 @@ export function dialogueTurns(items: string[]): { who: string; text: string; sec
     return { who, text: line.slice(at + 1).trim(), second: speakers.indexOf(who) % 2 === 1 };
   });
 }
+
+const RTL = /[\u0590-\u08ff\ufb1d-\ufefc]/g;
+
+/** The side a text starts on. By most of its letters: an Arabic lesson may open with an English
+ * term, and the browser's own "auto" only looks at the first letter. */
+export function direction(text: string): "rtl" | "ltr" {
+  const right = text.match(RTL)?.length ?? 0;
+  return right > (text.match(/\p{L}/gu)?.length ?? 0) / 2 ? "rtl" : "ltr";
+}

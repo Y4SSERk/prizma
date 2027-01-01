@@ -43,6 +43,16 @@ export const Waiting = ({ children }: { children: ReactNode }) => (
 
 /** Mastery from 0 to 100%, with a mark where the next level opens. */
 /** What a page says while the lesson model writes, and why when it has to wait. */
+/** Above a page the smaller local model wrote while the free AI limit was used up. */
+export function DraftNote() {
+  return (
+    <p className="note">
+      Short version, written on this computer while the free AI limit is used up. A fuller one
+      replaces it the next time you open this page after the limit is back.
+    </p>
+  );
+}
+
 export function Writing({ until, children }: { until?: string | null; children: ReactNode }) {
   if (!until) return <Waiting>{children}</Waiting>;
   const time = new Date(until).toLocaleTimeString(undefined, {

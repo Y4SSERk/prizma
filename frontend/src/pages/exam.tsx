@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "../api";
 import { go, useAction, useLoad } from "../hooks";
-import { levelList, levelName, LEVELS, localInput, moment, percent, timeLeft } from "../learning";
+import { direction, levelList, levelName, LEVELS, localInput, moment, percent, timeLeft } from "../learning";
 import type { Course, Exam, ExamDetail, ExamQuestion, Level, User } from "../types";
 import { Failure, Link, Problem, Waiting } from "../ui";
 
@@ -65,7 +65,7 @@ function Solved({ q, children }: { q: ExamQuestion; children?: ReactNode }) {
   const mark = q.choice === null ? undefined : q.choice === q.correct ? "right" : "wrong";
   return (
     <li className={mark}>
-      <h3>{q.stem}</h3>
+      <h3 dir={direction(q.stem)}>{q.stem}</h3>
       <ul className="options">
         {q.options.map((option, n) => (
           <li key={n} className={n === q.correct ? "key" : undefined}>
@@ -320,7 +320,7 @@ function Paper({ exam, reload }: { exam: ExamDetail; reload: () => void }) {
         {exam.questions.map((q) => (
           <li key={q.id}>
             <fieldset disabled={busy}>
-              <legend>{q.stem}</legend>
+              <legend dir={direction(q.stem)}>{q.stem}</legend>
               {q.options.map((option, n) => (
                 <label key={n}>
                   <input

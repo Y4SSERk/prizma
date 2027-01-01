@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   diagramCode,
   dialogueTurns,
+  direction,
   levelList,
   LEVELS,
   missingBefore,
@@ -147,4 +148,10 @@ describe("deadlines and groups", () => {
     const scores = [0.5, 0.5, 0.9, 0.1, 0.5, 0.8, 0.1, 0.1, 0.1];
     expect(topThree(scores).map((i) => i.id)).toEqual(["spatial", "interpersonal", "linguistic"]);
   });
+});
+
+it("an Arabic text starts on the right, even around English terms", () => {
+  expect(direction("DNA: الحمض النووي يحمل المعلومات الوراثية")).toBe("rtl");
+  expect(direction("The word الماء means water")).toBe("ltr");
+  expect(direction("")).toBe("ltr");
 });

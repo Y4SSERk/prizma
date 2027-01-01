@@ -2,9 +2,9 @@ import { useState } from "react";
 import { api } from "../api";
 import { Blocks } from "../blocks";
 import { useLoad } from "../hooks";
-import { intelligence, levelName, pages } from "../learning";
+import { direction, intelligence, levelName, pages } from "../learning";
 import type { Chunk, Explanation, Level } from "../types";
-import { Failure, Link, Problem, Waiting, Writing } from "../ui";
+import { DraftNote, Failure, Link, Problem, Waiting, Writing } from "../ui";
 
 /** One concept the learner has not got yet, in a format the lesson did not use. */
 export function ExplainPage({
@@ -54,7 +54,8 @@ export function ExplainPage({
         <article style={{ "--band": kind.color } as never}>
           <div className="page" key={e.intelligence}>
             <p className="eyebrow">{kind.gardner}</p>
-            <h2>{format.title}</h2>
+            <h2 dir={direction(format.title)}>{format.title}</h2>
+            {format.draft && <DraftNote />}
             <Blocks blocks={format.blocks} />
           </div>
           {format.flagged && (

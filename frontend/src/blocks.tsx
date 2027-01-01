@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { diagramCode, dialogueTurns, tableRows } from "./learning";
+import { diagramCode, dialogueTurns, direction, tableRows } from "./learning";
 import type { Block } from "./types";
 
 // Everything here is text from a model that read an untrusted PDF: it is only ever rendered as
@@ -135,10 +135,12 @@ function Body({ block }: { block: Block }) {
   }
 }
 
-export const Blocks = ({ blocks }: { blocks: Block[] }) =>
-  blocks.map((block, i) => (
-    <section key={i} className={`block ${block.kind}`}>
+export const Blocks = ({ blocks }: { blocks: Block[] }) => {
+  const dir = direction(blocks.map((b) => [b.heading, b.text, ...b.items].join(" ")).join(" "));
+  return blocks.map((block, i) => (
+    <section key={i} className={`block ${block.kind}`} dir={dir}>
       {block.heading && <h3>{block.heading}</h3>}
       <Body block={block} />
     </section>
   ));
+};

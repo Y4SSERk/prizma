@@ -5,7 +5,7 @@ import { intelligence, levelName, timeLeft } from "../learning";
 import type { Classroom, Course, Exam, Profile, Review, User } from "../types";
 import { Failure, Link, Problem, Waiting } from "../ui";
 
-const MAX_BYTES = 20 * 1024 * 1024;
+const MAX_BYTES = 50 * 1024 * 1024;
 
 export async function loadCourses(signal?: AbortSignal) {
   const [own, classes] = await Promise.all([
@@ -54,7 +54,7 @@ export function UploadForm({ classes, classId }: { classes: Classroom[]; classId
           onChange={(event) => setFile(event.target.files?.[0])}
         />
         <strong>{file ? file.name : "Choose a course PDF"}</strong>
-        <span>Typed or scanned, up to 20 MB and 80 pages</span>
+        <span>Typed or scanned, up to 50 MB and 600 pages</span>
       </label>
       {classId && <input type="hidden" name="class_id" value={classId} />}
       {!classId && taught.length > 0 && (
@@ -70,7 +70,7 @@ export function UploadForm({ classes, classId }: { classes: Classroom[]; classId
           </select>
         </label>
       )}
-      {tooLarge && <Problem>This file is too large. The limit is 20 MB.</Problem>}
+      {tooLarge && <Problem>This file is too large. The limit is 50 MB.</Problem>}
       {error && <Problem>{error}</Problem>}
       <button type="submit" disabled={busy || !file || tooLarge}>
         {busy ? "Uploading" : "Create lesson"}
