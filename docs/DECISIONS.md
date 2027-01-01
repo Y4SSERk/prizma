@@ -244,6 +244,25 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
 - It covers the lessons shared with the class. What students do with their own PDFs stays theirs.
 - "Needs help" is a mean mastery under 0.6, the same mark that sends a learner back to the lesson.
 
+## D25 · Live progress (week 12)
+
+- **Spec:** SSE job progress. **Built:** one stream per course. The worker announces what it stores
+  with Postgres `NOTIFY`; the API has one listening connection for all pages and passes "look again"
+  on. An event carries no data, so there is no second place where access has to be checked.
+- The page reads the stream with `fetch`, because `EventSource` cannot send the token. Without a
+  stream it polls every 2 s as before; with one, every 30 s in case an event is lost.
+- A stream ends after 10 minutes and access is checked again. One user can hold 6.
+- When the free LLM quota is used up, the page says when writing continues.
+
+## D26 · A concept explained another way (week 12)
+
+- For a concept that needs another read, the learner can ask for their 4th, 5th or 6th strongest
+  format: the lesson already used the first three.
+- The prompt holds at most 3 passages, those about the concept. The result goes through the same NLI
+  check and cache as a lesson, so the same page is written once for everybody, and is erased with
+  the lesson.
+- Nothing is written before someone asks: most learners pass most concepts.
+
 ## Measured against the acceptance targets
 
 On the development laptop (i5-8365U, 8 GB for Docker), 2027-01-01. "Mock" is the kind cluster with
