@@ -285,3 +285,22 @@ async def test_waits_only_until_enough_tokens_are_back():
     await _ask(llm, max_wait=60)
     await _ask(llm, max_wait=60, max_tokens=8000)  # about 2,000 tokens; 125 come back a second
     assert fake.slept == [pytest.approx(12, abs=0.5)]
+
+
+async def test_a_model_out_of_daily_quota_is_left_alone_until_it_is_back():
+    asked = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        asked.append(request.url.host)
+        if request.url.host == "groq.test":
+            return httpx.Response(429, headers={"retry-after": "900"}, text="tokens per day")
+        return httpx.Response(200, json=_completion('{"ok": true}'))
+
+    fake = FakeTime()
+    llm = _client(handler, fake=fake)
+    await _ask(llm)
+    await _ask(llm)
+    assert asked == ["groq.test", "ollama.test", "ollama.test"]
+    fake.now += 901
+    await _ask(llm)
+    assert asked[3] == "groq.test"

@@ -435,6 +435,8 @@ class FormatGenerator:
         result.checked += len(best)
         failed = [pair for pair, r in best.items() if r.flagged]
         if failed:
+            # What passed is readable now, not after the second try.
+            await self.cache.put_formats([r for r in best.values() if not r.flagged])
             avoid = [c for r, bad in scored if r.flagged for c in bad]
             try:
                 again, call = await self._call(section, system, failed, concepts, keys, avoid)

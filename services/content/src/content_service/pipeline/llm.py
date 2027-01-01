@@ -90,9 +90,10 @@ class RateState:
     tokens_reset_at: float = 0.0
     remaining_requests: int | None = None
     requests_reset_at: float = 0.0
+    blocked_until: float = 0.0  # the daily quota is used up: the headers do not show it
 
     def wait_for(self, tokens_needed: int, now: float) -> float:
-        waits = [0.0]
+        waits = [0.0, self.blocked_until - now]
         if self.remaining_requests is not None and self.remaining_requests < 1:
             waits.append(self.requests_reset_at - now)
         if self.remaining_tokens is not None and self.remaining_tokens < tokens_needed:
@@ -244,6 +245,8 @@ class LLMClient:
                 if attempt == 1 and wait is not None and wait <= max_wait:
                     await self.sleep(wait)
                     continue
+                if wait is not None and wait > max_wait:
+                    rate.blocked_until = self.clock() + wait
                 raise EndpointError(f"HTTP 429: {resp.text[:200]}", retry_after=wait)
             break
         if resp.status_code != 200:
