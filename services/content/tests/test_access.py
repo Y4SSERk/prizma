@@ -124,24 +124,23 @@ async def test_core_outage_closes_gates_but_not_open_levels(api, core, sample_pd
     assert locked.status_code == 503 and "retry-after" in locked.headers
 
 
-async def test_class_access_is_remembered_briefly_and_refusals_never(core, api):
-    now = [0.0]
-    student, outsider = _sub(), _sub()
-    class_id = uuid.UUID(core.add_class(_sub(), student))
+async def test_a_removed_student_loses_the_lesson_at_once(api, core, sample_pdf):
+    _, student, class_id, cid = await _class_course(api, core, sample_pdf)
+    h = api.bearer(api.token(sub=student))
+    paths = [f"/courses/{cid}", f"/lessons/{cid}/levels/data"]
+    for path in paths:
+        assert (await api.client.get(path, headers=h)).status_code in (200, 202)
+    core.members[class_id].clear()
+    for path in paths:
+        assert (await api.client.get(path, headers=h)).status_code == 404
+
+
+async def test_class_role_when_core_is_down(core, api):
+    class_id = uuid.UUID(core.add_class(_sub()))
     http = httpx.AsyncClient(transport=httpx.MockTransport(core.handler))
-    client = CoreClient(http, "http://core.test", clock=lambda: now[0])
-    auth = f"Bearer {api.token(sub=student)}"
-    for _ in range(3):
-        assert await client.class_role(student, class_id, auth) == "student"
-    assert len(core.calls) == 1
-    other = f"Bearer {api.token(sub=outsider)}"
-    assert await client.class_role(outsider, class_id, other) is None
-    core.members[str(class_id)].clear()  # removed from the class
-    now[0] = 31.0
-    assert await client.class_role(student, class_id, auth) is None
     core.down = True
     with pytest.raises(CoreUnavailable):
-        await client.class_role(student, class_id, auth)
+        await CoreClient(http, "http://core.test").class_role(class_id, f"Bearer {api.token()}")
 
 
 # --- erasure -------------------------------------------------------------------------------------

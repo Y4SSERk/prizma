@@ -36,7 +36,7 @@ class Caller:
 
     async def class_role(self, class_id: uuid.UUID) -> str | None:
         try:
-            return await self.core.class_role(self.principal.sub, class_id, self.authorization)
+            return await self.core.class_role(class_id, self.authorization)
         except CoreUnavailable:
             raise _core_down() from None
 
