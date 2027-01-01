@@ -65,3 +65,15 @@ export function diagramCode(code: string): string {
     (_, indent: string, label: string) => `${indent}n${n++}["${label}"]`,
   );
 }
+
+/** Speakers alternate sides. A line without "Name:" has no speaker and stays on the first side. */
+export function dialogueTurns(items: string[]): { who: string; text: string; second: boolean }[] {
+  const speakers: string[] = [];
+  return items.map((line) => {
+    const at = line.indexOf(":");
+    if (at <= 0) return { who: "", text: line.slice(at + 1).trim(), second: false };
+    const who = line.slice(0, at).trim();
+    if (!speakers.includes(who)) speakers.push(who);
+    return { who, text: line.slice(at + 1).trim(), second: speakers.indexOf(who) % 2 === 1 };
+  });
+}

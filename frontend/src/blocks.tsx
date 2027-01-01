@@ -1,5 +1,5 @@
 import { useEffect, useId, useState } from "react";
-import { diagramCode, tableRows } from "./learning";
+import { diagramCode, dialogueTurns, tableRows } from "./learning";
 import type { Block } from "./types";
 
 // Everything here is text from a model that read an untrusted PDF: it is only ever rendered as
@@ -97,19 +97,14 @@ function Table({ items }: { items: string[] }) {
 }
 
 function Dialogue({ items }: { items: string[] }) {
-  const speakers = [...new Set(items.map((line) => line.split(":")[0]))];
   return (
     <dl className="dialogue">
-      {items.map((line, i) => {
-        const at = line.indexOf(":");
-        const who = at > 0 ? line.slice(0, at) : "";
-        return (
-          <div key={i} className={speakers.indexOf(who) % 2 ? "turn second" : "turn"}>
-            <dt>{who}</dt>
-            <dd>{line.slice(at + 1).trim()}</dd>
-          </div>
-        );
-      })}
+      {dialogueTurns(items).map(({ who, text, second }, i) => (
+        <div key={i} className={second ? "turn second" : "turn"}>
+          <dt>{who}</dt>
+          <dd>{text}</dd>
+        </div>
+      ))}
     </dl>
   );
 }

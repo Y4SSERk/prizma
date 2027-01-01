@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   diagramCode,
+  dialogueTurns,
   INTELLIGENCES,
   intelligence,
   isLevel,
@@ -30,6 +31,15 @@ describe("generated content", () => {
       ["ATP", ""],
     ]);
     expect(tableRows([])).toEqual([]);
+  });
+  it("keeps speakers on their side around a line without a speaker", () => {
+    const lines = ["Sara: Hi.", "They look at the sea.", "Karim: Hello.", "Sara: So?"];
+    expect(dialogueTurns(lines).map((t) => [t.who, t.second])).toEqual([
+      ["Sara", false],
+      ["", false],
+      ["Karim", true],
+      ["Sara", false],
+    ]);
   });
   it("survives an unknown intelligence", () => {
     expect(intelligence("new_one").name).toBe("new_one");
