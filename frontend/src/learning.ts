@@ -91,7 +91,7 @@ const isSpeaker = (who: string) =>
 export function dialogueTurns(items: string[]): { who: string; text: string; second: boolean }[] {
   const speakers: string[] = [];
   return items.map((line) => {
-    const at = line.indexOf(":");
+    const at = line.search(/:(?!\d)/); // not the colon of 2:30 or 3:1
     const who = line.slice(0, Math.max(at, 0)).trim();
     if (!isSpeaker(who)) return { who: "", text: line.replace(/^\s*:/, "").trim(), second: false };
     if (!speakers.includes(who)) speakers.push(who);

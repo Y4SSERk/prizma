@@ -67,6 +67,15 @@ describe("generated content", () => {
     expect(turns.map((t) => t.who)).toEqual(["", "Student 2", ""]);
     expect(turns[0]!.text).toBe("Question 1: Why?");
   });
+  it("does not take a time or a ratio for a speaker", () => {
+    const lines = ["At 2:30, the water boiled.", "Mix 3:1 with water.", "Ana: At 2:30?", "Bo: Yes."];
+    expect(dialogueTurns(lines)).toEqual([
+      { who: "", text: "At 2:30, the water boiled.", second: false },
+      { who: "", text: "Mix 3:1 with water.", second: false },
+      { who: "Ana", text: "At 2:30?", second: false },
+      { who: "Bo", text: "Yes.", second: true },
+    ]);
+  });
   it("survives an unknown intelligence", () => {
     expect(intelligence("new_one").name).toBe("new_one");
   });
