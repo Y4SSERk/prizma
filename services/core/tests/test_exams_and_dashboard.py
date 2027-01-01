@@ -239,7 +239,8 @@ async def test_class_groups_and_a_students_own_scores(client, room, services):
     assert (await client.get(url, headers=a)).json()["my_scores"] is None
     await take_test(client, a, "musical")
     await take_test(client, b, "spatial")
-    services.groups = [[1], [0]]
+    order = sorted([ana["id"], ben["id"]])  # both joined in the test's one transaction
+    services.groups = [[order.index(ben["id"])], [order.index(ana["id"])]]
     out = (await client.get(f"{url}/profile", headers=teacher)).json()
     assert [g["members"] for g in out["groups"]] == [[ben["id"]], [ana["id"]]]
     mine = (await client.get(url, headers=a)).json()
