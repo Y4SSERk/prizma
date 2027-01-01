@@ -80,7 +80,8 @@ export function diagramCode(code: string): string {
   return [head, root, ...topics.map((line) => shift + line)].join("\n");
 }
 
-const ASIDE = /^(note|tip|hint|remember|example|question|answer|task|summary|warning)s?$/i;
+const ASIDE =
+  /^(note|tip|hint|remember|example|question|answer|task|step|part|summary|warning)s?( \d+)?$/i;
 
 /** "Sara", "Student 2" or "Dr. Lee", not "Note" or the start of a sentence with a colon in it. */
 const isSpeaker = (who: string) =>

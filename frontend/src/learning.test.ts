@@ -62,6 +62,11 @@ describe("generated content", () => {
       { who: "Bo", text: "Yes.", second: true },
     ]);
   });
+  it("does not take a numbered label for a speaker, but takes a numbered student", () => {
+    const turns = dialogueTurns(["Question 1: Why?", "Student 2: The sun.", "Step 3: Look."]);
+    expect(turns.map((t) => t.who)).toEqual(["", "Student 2", ""]);
+    expect(turns[0]!.text).toBe("Question 1: Why?");
+  });
   it("survives an unknown intelligence", () => {
     expect(intelligence("new_one").name).toBe("new_one");
   });
