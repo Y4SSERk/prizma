@@ -43,12 +43,16 @@ async def annotate_course(
     sessionmaker: async_sessionmaker[AsyncSession],
     inference: InferenceClient | None,
     course_id: uuid.UUID,
+    ords: list[int],
 ) -> dict[str, Any]:
-    """Never raises for an unavailable service: the lesson is generated without the extras."""
+    """Annotate the chunks ``ords``, those of the sections about to be written. Never raises for an
+    unavailable service: the lesson is generated without the extras."""
     result: dict[str, Any] = {"embedded": 0, "tagged": 0, "reused_sections": 0}
     if inference is None:
         return result
-    query = select(Chunk).where(Chunk.course_id == course_id).order_by(Chunk.ord)
+    query = (
+        select(Chunk).where(Chunk.course_id == course_id, Chunk.ord.in_(ords)).order_by(Chunk.ord)
+    )
     async with sessionmaker() as session:
         chunks = list(await session.scalars(query))
     try:

@@ -145,7 +145,13 @@ class Worker:
             if not levels:
                 raise PdfRejected("generate job without valid levels")
             return await generate_formats(
-                self.sessionmaker, self.generator, course_id, levels, self.inference
+                self.sessionmaker,
+                self.generator,
+                course_id,
+                levels,
+                self.inference,
+                job.payload.get("sections"),
+                job.payload.get("reading"),
             )
         if job.kind == QUIZ_KIND:
             level = job.payload.get("level")

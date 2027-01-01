@@ -1,0 +1,12 @@
+{
+ "paragraph": "paragraph: \"text\" holds 1 to 4 sentences.",
+ "bullets": "bullets: \"items\" holds 3 to 6 short points.",
+ "steps": "steps: \"items\" holds an ordered sequence.",
+ "table": "table: \"items\" holds rows, cells separated by \" | \"; the first row is the header.",
+ "diagram": "diagram: \"text\" holds Mermaid code, \"flowchart TD\" or \"mindmap\" only, at most 12 nodes, labels in double quotes, no styling, no links, no click handlers.",
+ "dialogue": "dialogue: \"items\" holds lines written as \"Name: what they say\".",
+ "mnemonic": "mnemonic: \"text\" holds an original rhyme, chant or acronym. Never quote existing songs.",
+ "activity": "activity: \"heading\" says what is needed, \"items\" the steps to do.",
+ "question": "question: \"items\" holds questions for the learner, without answers.",
+ "analogy": "analogy: \"text\" compares the idea to something familiar, then says where the comparison stops."
+}

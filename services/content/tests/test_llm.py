@@ -1,3 +1,4 @@
+import asyncio
 import json
 
 import httpx
@@ -283,8 +284,8 @@ async def test_waits_only_until_enough_tokens_are_back():
     fake = FakeTime()
     llm = _client(handler, fake=fake)
     await _ask(llm, max_wait=60)
-    await _ask(llm, max_wait=60, max_tokens=8000)  # about 2,000 tokens; 125 come back a second
-    assert fake.slept == [pytest.approx(12, abs=0.5)]
+    await _ask(llm, max_wait=60, max_tokens=8000)  # about 4,000 tokens; 125 come back a second
+    assert fake.slept == [pytest.approx(28, abs=0.5)]
 
 
 async def test_a_model_out_of_daily_quota_is_left_alone_until_it_is_back():
@@ -314,3 +315,114 @@ async def test_an_answer_that_is_not_strict_json_goes_to_the_next_model(broken):
 
     data, call = await _ask(_client(handler))
     assert data == {"ok": True} and call.endpoint != "primary"
+
+
+def _two_models(handler, fake):
+    hosted = [
+        LLMEndpoint(name, f"https://{name}.test/v1", name, 5, "key", requires_key=True)
+        for name in ("primary", "secondary")
+    ]
+    local = LLMEndpoint("fallback", "http://ollama.test/v1", "local", 5)
+    return _client(handler, fake=fake, endpoints=[*hosted, local])
+
+
+async def test_a_model_with_room_goes_before_one_that_would_wait():
+    def handler(request: httpx.Request) -> httpx.Response:
+        busy = request.url.host == "primary.test"
+        headers = _limited("10" if busy else "8000", "40s" if busy else "0s")
+        return httpx.Response(200, json=_completion('{"ok": true}'), headers=headers)
+
+    fake = FakeTime()
+    llm = _two_models(handler, fake)
+    used = [(await _ask(llm, max_wait=60))[1].endpoint for _ in range(3)]
+    assert used == ["primary", "secondary", "secondary"] and fake.slept == []
+    fake.now += 41
+    assert (await _ask(llm, max_wait=60))[1].endpoint == "primary"
+
+
+async def test_the_slow_local_model_never_goes_first():
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, json=_completion('{"ok": true}'), headers=_limited("10", "4s"))
+
+    fake = FakeTime()
+    llm = _two_models(handler, fake)
+    used = [(await _ask(llm, max_wait=60))[1].endpoint for _ in range(3)]
+    assert used == ["primary", "secondary", "primary"] and fake.slept == [4.0]
+
+
+async def test_calls_started_together_do_not_count_on_the_same_tokens():
+    """8,000 tokens a minute hold one call of about 5,000: the second goes to the other model."""
+    headers = _limited("8000", "0s") | {"x-ratelimit-limit-tokens": "8000"}
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        await asyncio.sleep(0)
+        return httpx.Response(200, json=_completion('{"ok": true}'), headers=headers)
+
+    llm = _two_models(handler, FakeTime())
+    for endpoint in ("primary", "secondary"):
+        await _ask(llm, only={endpoint})
+    both = await asyncio.gather(*(_ask(llm, max_wait=60, max_tokens=10_000) for _ in range(2)))
+    assert sorted(call.endpoint for _, call in both) == ["primary", "secondary"]
+
+
+def _refused(text: str) -> httpx.Response:
+    error = {"code": "json_validate_failed", "message": "no match", "failed_generation": text}
+    return httpx.Response(400, json={"error": error})
+
+
+async def test_an_answer_refused_for_its_form_is_judged_by_our_own_check():
+    hosts = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        hosts.append(request.url.host)
+        return _refused('{"ok": true}')
+
+    data, call = await _ask(_client(handler))
+    assert data == {"ok": True} and call.endpoint == "primary" and len(hosts) == 1
+    assert call.prompt_tokens > 0 or call.completion_tokens > 0
+
+
+@pytest.mark.parametrize("text", ['{"ok": tr', "", "[1]", "Sorry, I cannot"])
+async def test_a_refused_answer_that_is_broken_goes_to_the_next_model(text):
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "groq.test":
+            return _refused(text)
+        return httpx.Response(200, json=_completion('{"ok": true}'))
+
+    _, call = await _ask(_client(handler))
+    assert call.endpoint == "fallback"
+
+
+async def test_a_learner_waiting_goes_before_the_background():
+    from content_service.pipeline.llm import background
+
+    headers = _limited("0", "10s")  # no limit given: everyone wakes when the window resets
+    order: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        order.append(json.loads(request.content)["messages"][1]["content"])
+        return httpx.Response(200, json=_completion('{"ok": true}'), headers=headers)
+
+    class Overlapping(FakeTime):
+        async def sleep(self, seconds: float) -> None:
+            until = self.now + seconds
+            for _ in range(5):  # the other call starts waiting meanwhile
+                await asyncio.sleep(0)
+            self.now = max(self.now, until)
+
+    llm = _client(handler, fake=Overlapping())
+    await _ask(llm)
+
+    async def quiet() -> None:
+        background.set(True)
+        await _ask_as(llm, "background")
+
+    jobs = [asyncio.create_task(quiet()), asyncio.create_task(_ask_as(llm, "learner"))]
+    await asyncio.gather(*jobs)
+    assert order == ["usr", "learner", "background"] and llm.waiting == 0
+
+
+async def _ask_as(llm, user):
+    return await llm.structured(
+        system="sys", user=user, schema_name="t", schema=SCHEMA, parse=lambda raw: raw, max_wait=90
+    )

@@ -1,15 +1,15 @@
 """Lessons: the generated formats of a course, level by level (spec F09).
 
-Data + Information are queued at upload. Asking for a level that is not complete queues its
-generation (once) and returns what is ready so far with 202, so the client can show the first
-sections while the rest is generated. Knowledge and Wisdom answer 403 until
-core-service reports the level before them as mastered (>= 0.85).
+Sections are written as they are read: the first three at upload, then the section asked for and
+the two after it. Asking for one that is missing queues it (once) and returns what is ready so far
+with 202; 200 means everything around the section asked for is ready. Knowledge and Wisdom answer
+403 until core-service reports the level before them as mastered (>= 0.85).
 """
 
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlalchemy import select
 
 from content_service import jobqueue
@@ -18,7 +18,7 @@ from content_service.cache import format_key
 from content_service.db import SessionDep
 from content_service.models import AdaptedOutput, CourseStatus, DikwLevel, Job, Section
 from content_service.pipeline.generate import LEVELS, PROMPTS
-from content_service.processing import GENERATE_KIND
+from content_service.processing import GENERATE_KIND, READ_AHEAD, generate_payload
 from content_service.schemas import (
     FormatOut,
     LessonOverview,
@@ -82,17 +82,23 @@ def _own_chunks(content: dict[str, Any], section: Section) -> list[int]:
     return [o for o in content["source_chunks"] if o in ords] or list(ords)
 
 
-async def _active_job(session, course_id: uuid.UUID, level: str) -> Job | None:
-    return await session.scalar(
-        select(Job)
-        .where(
-            Job.kind == GENERATE_KIND,
-            Job.status.in_(ACTIVE),
-            Job.payload.contains({"course_id": str(course_id), "levels": [level]}),
+async def _active_jobs(session, course_id: uuid.UUID, level: str) -> list[Job]:
+    return list(
+        await session.scalars(
+            select(Job)
+            .where(
+                Job.kind == GENERATE_KIND,
+                Job.status.in_(ACTIVE),
+                Job.payload.contains({"course_id": str(course_id), "levels": [level]}),
+            )
+            .order_by(Job.created_at)
         )
-        .order_by(Job.created_at)
-        .limit(1)
     )
+
+
+def _covers(job: Job, ord_: int) -> bool:
+    sections = job.payload.get("sections")
+    return sections is None or ord_ in sections
 
 
 def _ready(sections, intelligences, level, formats) -> int:
@@ -107,11 +113,11 @@ async def lesson_overview(course: ReadableCourse, session: SessionDep) -> Lesson
     formats = await _formats(session, sections, intel, list(LEVELS))
     levels = {}
     for level in LEVELS:
-        job = await _active_job(session, course_id, level)
+        jobs = await _active_jobs(session, course_id, level)
         levels[level] = LevelProgress(
             ready_sections=_ready(sections, intel, level, formats),
             total_sections=len(sections),
-            job_id=job.id if job else None,
+            job_id=jobs[0].id if jobs else None,
         )
     return LessonOverview(
         course_id=course.id,
@@ -134,6 +140,7 @@ async def lesson_level(
     caller: CallerDep,
     session: SessionDep,
     response: Response,
+    section: Annotated[int, Query(ge=0, description="the section being read")] = 0,
 ) -> LevelOut:
     course_id = course.id
     await caller.check_level(course, level)
@@ -144,24 +151,21 @@ async def lesson_level(
     formats = await _formats(session, sections, intel, [level.value])
     ready = _ready(sections, intel, level.value, formats)
 
-    job_id = None
+    jobs: list[Job] = []
     if course.status != CourseStatus.READY:
         state = "pending"  # the analysis job queues Data + Information when it finishes
     elif ready == len(sections):
         state = "complete"
     else:
-        state = "generating"
-        job = await _active_job(session, course_id, level.value)
-        if job is None:
-            job = jobqueue.enqueue(
-                session,
-                GENERATE_KIND,
-                course.owner_id,
-                {"course_id": str(course_id), "levels": [level.value]},
-            )
+        near = [s for s in sections if section <= s.ord <= section + READ_AHEAD]
+        missing = [s.ord for s in near if not _ready([s], intel, level.value, formats)]
+        state = "generating" if missing else "ready"
+        jobs = await _active_jobs(session, course_id, level.value) if missing else []
+        if new := [o for o in missing if not any(_covers(j, o) for j in jobs)]:
+            payload = generate_payload(course_id, [level.value], new, section)
+            jobs.append(jobqueue.enqueue(session, GENERATE_KIND, course.owner_id, payload))
             await session.commit()
-        job_id = job.id
-    if state != "complete":
+    if state in ("pending", "generating"):
         response.status_code = status.HTTP_202_ACCEPTED
 
     return LevelOut(
@@ -171,7 +175,7 @@ async def lesson_level(
         intelligences=intel,
         ready_sections=ready,
         total_sections=len(sections),
-        job_id=job_id,
+        job_ids=[j.id for j in jobs],
         sections=[
             SectionLevelOut(
                 ord=s.ord,

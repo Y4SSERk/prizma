@@ -80,9 +80,10 @@ def make_refine(llm: LLMClient | None, cache: Cache | None = None):
             def parse(raw: object) -> list[FinalConcept]:
                 return validate_refinement(LLMConcepts.model_validate(raw), cands)
 
-            # Hosted models: names, grounded definitions and prerequisites.
-            # Local fallback (slow): ids and prerequisites only, ~10x less output;
-            # names and definitions then come from the document's own sentences.
+            # Hosted models: names, grounded definitions and prerequisites. If that fails (an answer
+            # cut off, for instance), ids and prerequisites only, ~10x less output: names and
+            # definitions then come from the document's own sentences. The local model is last,
+            # because it needs minutes even for the short version.
             attempts = [
                 (
                     {"primary", "secondary"},
@@ -90,6 +91,13 @@ def make_refine(llm: LLMClient | None, cache: Cache | None = None):
                     "course_concepts",
                     RESPONSE_SCHEMA,
                     4096,
+                ),
+                (
+                    {"primary", "secondary"},
+                    system_prompt(MAX_CONCEPTS_COMPACT, compact=True),
+                    "course_concepts_compact",
+                    COMPACT_SCHEMA,
+                    1536,
                 ),
                 (
                     {"fallback"},

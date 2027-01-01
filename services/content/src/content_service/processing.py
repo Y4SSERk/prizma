@@ -3,13 +3,16 @@
 - ``process_course``: parse, chunk and extract concepts from an uploaded PDF, store sections, then
   queue ``generate_formats`` for the Data + Information levels (progressive delivery).
 - ``generate_quiz``: the multiple-choice quiz of one level.
-- ``generate_formats``: generate the missing formats of some levels for the course's top 3
-  intelligences, section by section, into the shared format cache.
+- ``generate_formats``: generate the missing formats of some levels and sections for the course's
+  top 3 intelligences into the shared format cache. Sections are written as the learner reads:
+  the first ones at upload, the next ones shortly before they are needed.
 """
 
 import logging
 import time
 import uuid
+from collections import Counter
+from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -33,6 +36,7 @@ from content_service.models import (
 )
 from content_service.pipeline.generate import (
     SectionInput,
+    SectionResult,
     build_generation_graph,
     build_sections,
     summarize,
@@ -47,6 +51,21 @@ GENERATE_KIND = "generate_formats"
 QUIZ_KIND = "generate_quiz"
 UPLOAD_LEVELS = ["data", "information"]
 PROMPT_CONCEPTS = 20
+READ_AHEAD = 2  # sections written beyond the one being read
+
+
+def generate_payload(
+    course_id: uuid.UUID, levels: list[str], sections: list[int], reading: int
+) -> dict[str, Any]:
+    """Data and Information always go together: one call then reads the section once for both."""
+    if set(levels) & set(UPLOAD_LEVELS):
+        levels = UPLOAD_LEVELS
+    return {
+        "course_id": str(course_id),
+        "levels": list(levels),
+        "sections": sections,
+        "reading": reading,  # the section someone is waiting for
+    }
 
 
 class RetryLater(Exception):
@@ -141,7 +160,12 @@ async def process_course(
         )
         owner_id = await session.scalar(select(Course.owner_id).where(Course.id == course_id))
         follow_up = jobqueue.enqueue(
-            session, GENERATE_KIND, owner_id, {"course_id": str(course_id), "levels": UPLOAD_LEVELS}
+            session,
+            GENERATE_KIND,
+            owner_id,
+            generate_payload(
+                course_id, UPLOAD_LEVELS, [s.ord for s in sections[: READ_AHEAD + 1]], 0
+            ),
         )
         if concepts:  # the first quiz is ready by the time the first formats are read
             jobqueue.enqueue(
@@ -160,6 +184,7 @@ async def process_course(
 
     result = {
         "pages": len(state["pages"]),
+        "scanned_pages": sum(p.scanned for p in state["pages"]),
         "chunks": len(state["chunks"]),
         "concepts": len(concepts),
         "sections": len(sections),
@@ -219,33 +244,56 @@ async def generate_formats(
     course_id: uuid.UUID,
     levels: list[str],
     inference: InferenceClient | None = None,
+    wanted: list[int] | None = None,
+    reading: int | None = None,
 ) -> dict[str, Any]:
-    start, started_at = time.perf_counter(), datetime.now(UTC)
-    annotations = await annotate_course(sessionmaker, inference, course_id)
-    annotate_seconds = time.perf_counter() - start
+    """``wanted``: section numbers (default: all). ``reading``: the one a learner waits for; it is
+    embedded and written before anything is done for the others."""
+    start = time.perf_counter()
     async with sessionmaker() as session:
-        course, sections, concepts = await load_sections(session, course_id)
+        course, sections, _ = await load_sections(session, course_id)
     if not sections:
         raise LookupError(f"course {course_id} has no sections yet")
-    state = await build_generation_graph(generator).ainvoke(
-        {
-            "sections": sections,
-            "intelligences": list(course.top_intelligences),
-            "levels": levels,
-            "concepts": concepts,
-            "results": [],
-        }
-    )
-    results = state["results"]
-    first = min(results, key=lambda r: r.section_ord)
-    if "data" in levels and first.generated and not first.missing:
-        waited = (started_at - course.created_at).total_seconds()
-        metrics.FIRST_CONTENT.observe(waited + annotate_seconds + first.seconds)
+    todo = [s for s in sections if wanted is None or s.ord in wanted]
+    urgent = [s for s in todo if s.ord == reading]
+    graph = build_generation_graph(generator)
+    results: list[SectionResult] = []
+    annotations: Counter[str] = Counter()
+    problems: dict[str, str] = {}
+    for batch in (urgent, [s for s in todo if s.ord != reading]):
+        if not batch:
+            continue
+        ords = [o for s in batch for o in s.chunk_ords]
+        for key, value in (await annotate_course(sessionmaker, inference, course_id, ords)).items():
+            if isinstance(value, int):
+                annotations[key] += value
+            else:
+                problems[key] = value
+        async with sessionmaker() as session:  # again: a near duplicate may have been found
+            _, current, concepts = await load_sections(session, course_id)
+        names = {s.ord for s in batch}
+        state = await graph.ainvoke(
+            {
+                "sections": [
+                    replace(s, urgent=s.ord == reading) for s in current if s.ord in names
+                ],
+                "intelligences": list(course.top_intelligences),
+                "levels": levels,
+                "concepts": concepts,
+                "results": [],
+            }
+        )
+        results += state["results"]
+        opened = next((r for r in state["results"] if r.section_ord == 0), None)
+        if "data" in levels and opened and opened.generated and not opened.missing:
+            waited = datetime.now(UTC) - course.created_at
+            metrics.FIRST_CONTENT.observe(waited.total_seconds())
     summary = {
         "levels": levels,
         "intelligences": list(course.top_intelligences),
         **summarize(results),
         **annotations,
+        **problems,
         "seconds": round(time.perf_counter() - start, 2),
     }
     metrics.count_formats(summary)

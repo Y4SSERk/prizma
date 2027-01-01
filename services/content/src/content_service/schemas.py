@@ -110,13 +110,13 @@ class LessonOverview(BaseModel):
 class LevelOut(BaseModel):
     course_id: uuid.UUID
     level: str
-    # complete: every section has its formats; generating: a job is filling the rest;
-    # pending: the course is still being analysed.
+    # complete: every section has its formats; ready: the section asked for and the next two have;
+    # generating: a job is writing some of those; pending: the course is still being analysed.
     status: str
     intelligences: list[str]
     ready_sections: int
     total_sections: int
-    job_id: uuid.UUID | None
+    job_ids: list[uuid.UUID]  # writing sections around the one asked for
     sections: list[SectionLevelOut]
 
 

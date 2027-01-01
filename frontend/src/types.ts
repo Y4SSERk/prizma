@@ -41,7 +41,7 @@ export interface SectionLevel extends SectionRef {
   formats: Format[];
 }
 export interface LevelLesson {
-  status: "complete" | "generating" | "pending";
+  status: "complete" | "ready" | "generating" | "pending";
   intelligences: string[];
   ready_sections: number;
   total_sections: number;

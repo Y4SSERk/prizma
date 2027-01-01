@@ -29,8 +29,9 @@ T = TypeVar("T")
 # Set while filling in the rest of a lesson nobody is waiting for. Such calls leave room in the rate
 # window for one urgent call: the first section of a level a learner just opened, or a quiz.
 background: ContextVar[bool] = ContextVar("background", default=False)
-URGENT_RESERVE = 3000  # tokens: one section in, three formats out
+URGENT_RESERVE = 4000  # tokens: the prompt, one long section and three formats
 
+SHORT_WAIT = 2.0  # seconds worth waiting for the better model when another one is free now
 DEFAULT_MAX_WAIT = 5.0  # seconds a caller is willing to wait for a rate window by default
 
 
@@ -90,6 +91,7 @@ class RateState:
     tokens_reset_at: float = 0.0
     remaining_requests: int | None = None
     requests_reset_at: float = 0.0
+    cached_tokens: int = 0  # of the last prompt: the provider does not count them
     blocked_until: float = 0.0  # the daily quota is used up: the headers do not show it
 
     def wait_for(self, tokens_needed: int, now: float) -> float:
@@ -110,6 +112,20 @@ class RateState:
         if empty <= 0:
             return self.seen_at
         return self.seen_at + (self.tokens_reset_at - self.seen_at) * wanted / empty
+
+    def take(self, tokens: int, now: float) -> None:
+        """Book a call that is about to start: another one starting meanwhile must not count on
+        the same tokens. The provider's next answer replaces this estimate."""
+        if self.remaining_requests is not None:
+            self.remaining_requests -= 1
+        if self.limit_tokens is None or self.remaining_tokens is None:
+            return
+        empty, span = self.limit_tokens - self.remaining_tokens, self.tokens_reset_at - self.seen_at
+        refill = empty / span if empty > 0 and span > 0 else self.limit_tokens / 60
+        back = min(self.limit_tokens, self.remaining_tokens + refill * (now - self.seen_at))
+        self.remaining_tokens = max(0, int(back) - tokens)
+        self.seen_at = now
+        self.tokens_reset_at = now + (self.limit_tokens - self.remaining_tokens) / refill
 
     def update(self, headers: httpx.Headers, now: float) -> None:
         tokens = _int(headers.get("x-ratelimit-remaining-tokens"))
@@ -139,6 +155,7 @@ class LLMClient:
         self.client = client
         self.clock = clock
         self.sleep = sleep
+        self.waiting = 0  # calls a learner is waiting for, themselves waiting for a rate window
         self.rates: dict[str, RateState] = {e.name: RateState() for e in endpoints}
 
     async def structured(
@@ -156,22 +173,42 @@ class LLMClient:
     ) -> tuple[T, LLMCall]:
         """Return the first endpoint's schema-valid answer; ``parse`` validates (and may raise).
 
-        ``only`` restricts the chain to the named endpoints; ``max_wait`` is how long to wait for
-        a rate window on one endpoint before moving to the next. ``prefer`` names the endpoint to
-        try first (the cheap model for quizzes).
+        Hosted models are tried in order, except that one with room in its rate window goes before
+        one that would make the caller wait. ``only`` restricts the chain to the named endpoints;
+        ``max_wait`` is how long to wait for a rate window on one endpoint before moving to the
+        next. ``prefer`` names the endpoint to try first (the cheap model for quizzes).
         """
+
+        def needed(endpoint: LLMEndpoint) -> int:
+            cached = self.rates[endpoint.name].cached_tokens
+            return tokens_needed(system, user, max_tokens, cached)
+
         errors: list[str] = []
         retry_after: list[float] = []
         truncated = False
-        for endpoint in sorted(self.endpoints, key=lambda e: e.name != prefer):
-            if only is not None and endpoint.name not in only:
-                continue
+        left = [e for e in self.endpoints if only is None or e.name in only]
+        left.sort(key=lambda e: e.name != prefer)
+
+        def turn(endpoint: LLMEndpoint) -> tuple[bool, float]:
+            wait = self.rates[endpoint.name].wait_for(needed(endpoint), self.clock())
+            return not endpoint.requires_key, wait if wait > SHORT_WAIT else 0.0
+
+        while left:
+            endpoint = min(left, key=turn)  # the first of equals: the configured order
+            left.remove(endpoint)
             if not endpoint.usable:
                 errors.append(f"{endpoint.name}: not configured")
                 continue
             try:
                 raw, call = await self._call(
-                    endpoint, system, user, schema_name, schema, max_tokens, max_wait
+                    endpoint,
+                    system,
+                    user,
+                    schema_name,
+                    schema,
+                    max_tokens,
+                    max_wait,
+                    needed(endpoint),
                 )
                 return parse(raw), call
             # ValueError covers bad JSON and pydantic ValidationError from ``parse``.
@@ -195,6 +232,27 @@ class LLMClient:
             truncated=truncated,
         )
 
+    async def _wait_turn(self, name: str, rate: RateState, needed: int, max_wait: float) -> None:
+        """Wait for room in the rate window. Background calls also let waiting learners go first."""
+        behind = background.get()
+        deadline = self.clock() + max_wait
+        queued = False
+        try:
+            while True:
+                wait = rate.wait_for(needed, self.clock())
+                if behind and self.waiting:
+                    wait = max(wait, 1.0)
+                if wait <= 0.01:
+                    return
+                if self.clock() + wait > deadline:
+                    raise EndpointError(f"rate window resets in {wait:.0f}s", retry_after=wait)
+                if not behind and not queued:
+                    self.waiting, queued = self.waiting + 1, True
+                log.info("waiting for the rate window", extra={"endpoint": name, "seconds": wait})
+                await self.sleep(wait)  # then look again: another call may have gone first
+        finally:
+            self.waiting -= queued
+
     async def _call(
         self,
         ep: LLMEndpoint,
@@ -204,6 +262,7 @@ class LLMClient:
         schema: dict[str, Any],
         max_tokens: int,
         max_wait: float,
+        needed: int,
     ) -> tuple[Any, LLMCall]:
         body = {
             "model": ep.model,
@@ -219,20 +278,8 @@ class LLMClient:
         headers = {"Authorization": f"Bearer {ep.api_key}"} if ep.api_key else {}
         url = ep.base_url.rstrip("/") + "/chat/completions"
         rate = self.rates.setdefault(ep.name, RateState())
-        # Rough budget the provider counts: the user part (~4 chars/token) and some output. The
-        # system prompt is a stable prefix the provider caches, and cached tokens do not count
-        # toward rate limits; underestimating costs at most one short 429 wait.
-        needed = len(user) // 4 + max_tokens // 4
-
-        if background.get():
-            needed += URGENT_RESERVE
-
-        wait = rate.wait_for(needed, self.clock())
-        if wait > max_wait:
-            raise EndpointError(f"rate window resets in {wait:.0f}s", retry_after=wait)
-        if wait > 0:
-            log.info("waiting for the rate window", extra={"endpoint": ep.name, "seconds": wait})
-            await self.sleep(wait)
+        await self._wait_turn(ep.name, rate, needed, max_wait)
+        rate.take(needed - (URGENT_RESERVE if background.get() else 0), self.clock())
 
         start = time.perf_counter()
         for attempt in (1, 2):
@@ -254,6 +301,12 @@ class LLMClient:
             # finish_reason=length; treat it as truncation so callers can split the batch.
             if resp.status_code == 400 and "max completion tokens" in resp.text.lower():
                 raise OutputTruncated(f"output truncated (HTTP 400): {resp.text[:200]}")
+            if resp.status_code == 400 and (rejected := _rejected_answer(resp)) is not None:
+                seconds = round(time.perf_counter() - start, 2)
+                log.info("using an answer the provider's schema check refused")
+                # No usage in an error: estimated, so that budgets do not look better than they are.
+                prompt, written = (len(system) + len(user)) // 4, len(json.dumps(rejected)) // 4
+                return rejected, LLMCall(ep.name, ep.model, prompt, written, seconds)
             raise EndpointError(f"HTTP {resp.status_code}: {resp.text[:200]}")
         payload = resp.json()
         choice = payload["choices"][0]
@@ -263,6 +316,7 @@ class LLMClient:
         data = _strict_json(_strip_fences(content))
         usage = payload.get("usage") or {}
         details = usage.get("prompt_tokens_details") or {}
+        rate.cached_tokens = int(details.get("cached_tokens") or 0)
         return data, LLMCall(
             endpoint=ep.name,
             model=ep.model,
@@ -271,6 +325,26 @@ class LLMClient:
             cached_tokens=int(details.get("cached_tokens") or 0),
             seconds=round(time.perf_counter() - start, 2),
         )
+
+
+def _rejected_answer(resp: httpx.Response) -> Any:
+    """Groq refuses an answer with a forgotten empty field, and sends it along with the error. The
+    caller's ``parse`` decides whether it is good enough, as it does for every other answer."""
+    try:
+        text = resp.json()["error"]["failed_generation"]
+        data = _strict_json(_strip_fences(text))
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        log.info("a refused answer could not be read", extra={"error": str(exc)[:120]})
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def tokens_needed(system: str, user: str, max_tokens: int, cached: int) -> int:
+    """Rough budget the provider counts: the prompt (~4 chars/token) without the prefix it has
+    cached, and the usual output. Underestimating costs at most one short 429 wait."""
+    reserve = URGENT_RESERVE if background.get() else 0
+    prompt = max(0, len(system) // 4 - cached) + len(user) // 4
+    return prompt + max_tokens // 2 + reserve
 
 
 def _retry_after(resp: httpx.Response) -> float | None:
@@ -314,7 +388,8 @@ def _strict_json(text: str) -> Any:
     def refuse(name: str) -> None:
         raise ValueError(f"{name} is not JSON")
 
-    data = json.loads(text, parse_constant=refuse)
+    # strict=False: models forget to escape the line breaks of a diagram.
+    data = json.loads(text, parse_constant=refuse, strict=False)
     json.dumps(data, ensure_ascii=False).encode()  # UnicodeEncodeError is a ValueError
     return data
 

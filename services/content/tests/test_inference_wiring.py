@@ -128,11 +128,11 @@ async def test_lesson_is_complete_while_inference_is_down_then_catches_up(
     assert all(c.embedding is None for c in await _chunks(session, cid))
 
     service.down, service.dikw_ready = False, False  # up again, but no model promoted
-    result = await annotate_course(sessionmaker, service.client(), cid)
+    result = await annotate_course(sessionmaker, service.client(), cid, list(range(99)))
     assert result["embedded"] and not result["tagged"] and "inference_error" in result
     service.dikw_ready = True
     service.calls.clear()
-    result = await annotate_course(sessionmaker, service.client(), cid)
+    result = await annotate_course(sessionmaker, service.client(), cid, list(range(99)))
     assert result["tagged"] and service.calls == ["/predict/dikw"]  # nothing embedded twice
 
 

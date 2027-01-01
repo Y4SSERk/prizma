@@ -55,6 +55,11 @@ SECTIONS_PER_LESSON = 10
 SECTION_MAX_TOKENS = 1800
 MAX_TOKENS_PER_FORMAT = 500  # output budget per format; observed ~150-250 + low reasoning
 HOSTED = {"primary", "secondary"}
+# A format under these teaches too little and is written once more, unless the section itself is
+# only a few lines. The prompt asks for 100; a retry costs as much as the first try, so only the
+# clearly empty ones get it.
+THIN_WORDS = 40
+SHORT_SECTION_WORDS = 150
 
 
 # --- prompts -----------------------------------------------------------------------------------
@@ -64,6 +69,7 @@ HOSTED = {"primary", "secondary"}
 class Prompts:
     system: str
     levels: dict[str, str]
+    blocks: dict[str, str]
     intelligences: dict[str, dict[str, Any]]
     version: str
 
@@ -82,7 +88,9 @@ class Prompts:
             for level, example in self.intelligences[name]["examples"].items():
                 sample = {"intelligence": name, "level": level, **example}
                 examples.append(json.dumps(sample, ensure_ascii=False))
-        system = self.system.replace("{levels}", levels)
+        used = {kind for name in intelligences for kind in self.intelligences[name]["blocks"]}
+        kinds = "\n".join(f"- {self.blocks[kind]}" for kind in BLOCK_KINDS if kind in used)
+        system = self.system.replace("{levels}", levels).replace("{kinds}", kinds)
         system = system.replace("{intelligences}", "\n\n".join(parts))
         return system + "\n" + "\n".join(examples)
 
@@ -92,12 +100,13 @@ def load_prompts() -> Prompts:
     system = (root / "system.md").read_text(encoding="utf-8")
     levels_raw = (root / "levels.json").read_text(encoding="utf-8")
     intel_raw = (root / "intelligences.json").read_text(encoding="utf-8")
+    blocks_raw = (root / "blocks.json").read_text(encoding="utf-8")
     intelligences = json.loads(intel_raw)
     if set(intelligences) != set(INTELLIGENCES):
         raise RuntimeError("intelligences.json must configure exactly the 9 intelligences")
     # Any prompt edit changes the version, so stale cached formats are never served.
-    version = sha256_hex(system, levels_raw, intel_raw, str(MAX_TOKENS_PER_FORMAT))[:12]
-    return Prompts(system, json.loads(levels_raw), intelligences, version)
+    version = sha256_hex(system, levels_raw, blocks_raw, intel_raw, str(MAX_TOKENS_PER_FORMAT))[:12]
+    return Prompts(system, json.loads(levels_raw), json.loads(blocks_raw), intelligences, version)
 
 
 PROMPTS = load_prompts()
@@ -160,6 +169,7 @@ class SectionInput:
     page_end: int
     token_estimate: int
     text_hash: str
+    urgent: bool = False  # a learner is waiting for it: never queue behind the others
 
     @property
     def chunk_ords(self) -> list[int]:
@@ -283,6 +293,12 @@ def format_text(content: dict[str, Any]) -> str:
     return " ".join(p for p in parts if p)
 
 
+def is_thin(content: dict[str, Any], source: str) -> bool:
+    if len(source.split()) < SHORT_SECTION_WORDS:
+        return False
+    return len(format_text(content).split()) < THIN_WORDS
+
+
 def grounding(content: dict[str, Any], source: str, concepts: Sequence[str]) -> float:
     """Share of the format's content words found in the section or the course concepts.
     A cheap signal beside the NLI check; creative formats (dialogue names) score lower."""
@@ -308,6 +324,7 @@ class SectionResult:
     grounding: list[float] = field(default_factory=list)
     checked: int = 0  # formats that went through the faithfulness check
     regenerated: int = 0
+    thin: int = 0  # of the first drafts
     flagged: int = 0
     seconds: float = 0.0
     error: str | None = None
@@ -353,7 +370,7 @@ class FormatGenerator:
             result.missing, result.error = todo, "no LLM configured"
         elif todo:
             args = (section, intelligences, todo, concepts, keys, result)
-            if section.ord == 0:  # what a learner opens first: never queue behind the rest
+            if section.urgent:
                 await self._generate(*args)
             else:
                 async with self.semaphore:
@@ -415,40 +432,46 @@ class FormatGenerator:
         result: SectionResult,
         source: str,
     ) -> list[FormatRow]:
-        """NLI check; formats with too many unsupported sentences get one more try, the better
-        version is kept, and it is flagged if it still fails. No NLI: formats pass unchecked."""
-        if self.nli is None:
-            return rows
+        """Formats with too many unsupported sentences, or too thin to teach, get one more try.
+        The better version is kept, and flagged if the section still does not support it. When the
+        NLI service is away, only the length is judged."""
 
-        async def score(batch: list[FormatRow]) -> list[tuple[FormatRow, list[str]]]:
-            verdicts = await faithfulness.check(self.nli, [r.content for r in batch], source)
-            return [
-                (replace(r, faithfulness=v.score, flagged=not v.ok), v.unsupported)
-                for r, v in zip(batch, verdicts, strict=True)
-            ]
+        async def score(batch: list[FormatRow]) -> tuple[list[FormatRow], list[str], bool]:
+            if self.nli is None:
+                return batch, [], False
+            try:
+                verdicts = await faithfulness.check(self.nli, [r.content for r in batch], source)
+            except InferenceUnavailable:
+                return batch, [], False
+            pairs = list(zip(batch, verdicts, strict=True))
+            scored = [replace(r, faithfulness=v.score, flagged=not v.ok) for r, v in pairs]
+            return scored, [c for _, v in pairs if not v.ok for c in v.unsupported], True
 
-        try:
-            scored = await score(rows)
-        except InferenceUnavailable:
-            return rows
-        best = {(r.intelligence, r.dikw_level): r for r, _ in scored}
-        result.checked += len(best)
-        failed = [pair for pair, r in best.items() if r.flagged]
+        def rank(r: FormatRow) -> tuple[bool, bool, float]:
+            # No score: nothing factual is in it, so nothing is unsupported either.
+            score = 1.0 if r.faithfulness is None else r.faithfulness
+            return not r.flagged, not is_thin(r.content, source), score
+
+        scored, avoid, checked = await score(rows)
+        best = {(r.intelligence, r.dikw_level): r for r in scored}
+        result.checked += len(best) if checked else 0
+        thin = [pair for pair, r in best.items() if is_thin(r.content, source)]
+        failed = [pair for pair, r in best.items() if r.flagged or pair in thin]
+        result.thin += len(thin)
         if failed:
             # What passed is readable now, not after the second try.
-            await self.cache.put_formats([r for r in best.values() if not r.flagged])
-            avoid = [c for r, bad in scored if r.flagged for c in bad]
+            await self.cache.put_formats([r for p, r in best.items() if p not in failed])
             try:
-                again, call = await self._call(section, system, failed, concepts, keys, avoid)
+                again, call = await self._call(
+                    section, system, failed, concepts, keys, avoid, longer=bool(thin)
+                )
                 result.calls.append(asdict(call))
                 result.regenerated += len(again)
-                for r, _ in await score(again):
-                    old = best[r.intelligence, r.dikw_level]
-                    # None (nothing factual left) has nothing unsupported either.
-                    if r.faithfulness is None or r.faithfulness > (old.faithfulness or 0):
-                        best[r.intelligence, r.dikw_level] = r
-            except (LLMUnavailable, InferenceUnavailable) as exc:
-                log.warning("no second try for flagged formats", extra={"error": str(exc)[:200]})
+                for r in (await score(again))[0]:
+                    pair = r.intelligence, r.dikw_level
+                    best[pair] = max(best[pair], r, key=rank)
+            except LLMUnavailable as exc:
+                log.warning("no second try for weak formats", extra={"error": str(exc)[:200]})
         result.flagged += sum(r.flagged for r in best.values())
         return list(best.values())
 
@@ -460,6 +483,7 @@ class FormatGenerator:
         concepts: Sequence[str],
         keys: dict[Pair, str],
         avoid: Sequence[str] = (),
+        longer: bool = False,
     ) -> tuple[list[FormatRow], LLMCall]:
         if self.llm is None:
             raise LLMUnavailable("no LLM configured")
@@ -476,6 +500,11 @@ class FormatGenerator:
             user += (
                 "\n\nA previous draft stated these things, which the section does not say. Leave "
                 f"them out and state only facts written in the section:\n{listed}"
+            )
+        if longer:
+            user += (
+                "\n\nA previous draft was too short to learn from. Write at least 3 blocks and 100 "
+                "words per format, and cover all the main points of the section."
             )
         allowed = set(batch)
 
@@ -583,6 +612,7 @@ def summarize(results: Sequence[SectionResult]) -> dict[str, Any]:
         "grounding_mean": round(sum(scores) / len(scores), 3) if scores else None,
         "checked": sum(r.checked for r in results),
         "regenerated": sum(r.regenerated for r in results),
+        "thin": sum(r.thin for r in results),
         "flagged": sum(r.flagged for r in results),
         "first_section_seconds": first.seconds if first else None,
     }

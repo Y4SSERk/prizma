@@ -1,4 +1,5 @@
 import asyncio
+import random
 import uuid
 from datetime import UTC, datetime, timedelta
 
@@ -111,13 +112,56 @@ async def test_deeper_level_generated_on_demand_once(
     pending = r.json()
     assert pending["status"] == "generating" and pending["ready_sections"] == 0
     again = (await api.client.get(f"/lessons/{cid}/levels/knowledge", headers=h)).json()
-    assert again["job_id"] == pending["job_id"]  # asking twice queues one job
+    assert (
+        again["job_ids"] == pending["job_ids"] and len(again["job_ids"]) == 1
+    )  # asking twice queues one job
 
     calls = fake_llm.count("lesson_formats")
     assert await _drain(worker) == 1
     assert fake_llm.count("lesson_formats") > calls
     r = await api.client.get(f"/lessons/{cid}/levels/knowledge", headers=h)
     assert r.status_code == 200 and r.json()["status"] == "complete"
+
+
+async def test_sections_are_written_as_they_are_read(
+    api, pdf_factory, worker_factory, fake_llm, session
+):
+    words = ["enzyme", "cell", "light", "water", "leaf", "root", "seed", "energy", "sugar"]
+    rng = random.Random(1)  # noqa: S311
+    pages = [
+        [" ".join(f"The {' '.join(rng.choices(words, k=9))} grows." for _ in range(85))]
+        for _ in range(10)
+    ]
+    pdf = pdf_factory(pages)
+    token, body = await _upload(api, pdf)
+    h, cid = api.bearer(token), body["course_id"]
+    worker = worker_factory(fake_llm.client())
+    await _drain(worker)
+
+    async def read(section: int, level: str = "data"):
+        r = await api.client.get(f"/lessons/{cid}/levels/{level}?section={section}", headers=h)
+        made = [s["ord"] for s in r.json()["sections"] if len(s["formats"]) == 3]
+        return r.status_code, r.json()["status"], made
+
+    total = len((await api.client.get(f"/lessons/{cid}", headers=h)).json()["sections"])
+    assert total >= 7
+    calls = fake_llm.count("lesson_formats")
+    assert calls == 3  # nothing is spent on sections nobody has opened
+    assert await read(0) == (200, "ready", [0, 1, 2])
+
+    assert await read(1) == (202, "generating", [0, 1, 2])  # one ahead is missing
+    assert await read(1) == (202, "generating", [0, 1, 2])  # polling queues nothing more
+    assert await _drain(worker) == 1
+    assert await read(1) == (200, "ready", [0, 1, 2, 3])
+    assert await read(1, "information") == (200, "ready", [0, 1, 2, 3])  # written together
+
+    assert (await read(6))[1] == "generating"  # a jump
+    await _drain(worker)
+    assert (await read(6))[2] == [0, 1, 2, 3, *range(6, min(total, 9))]
+    jobs = list(await session.scalars(select(Job).where(Job.kind == "generate_formats")))
+    assert [j.payload["reading"] for j in sorted(jobs, key=lambda j: j.created_at)] == [0, 1, 6]
+    r = await api.client.get(f"/lessons/{cid}/levels/data?section=-1", headers=h)
+    assert r.status_code == 422
 
 
 async def test_reupload_costs_zero_llm_calls(api, sample_pdf, worker_factory, fake_llm):
@@ -155,7 +199,7 @@ async def test_quota_exhausted_defers_without_spending_attempts(
     course = (await api.client.get(f"/courses/{body['course_id']}", headers=h)).json()
     assert course["status"] == "ready"  # analysis done; only formats wait for the quota
     r = await api.client.get(f"/lessons/{body['course_id']}/levels/data", headers=h)
-    assert r.status_code == 202 and r.json()["job_id"] == str(gen.id)
+    assert r.status_code == 202 and r.json()["job_ids"] == [str(gen.id)]
 
 
 async def test_degraded_mode_when_every_llm_fails(api, sample_pdf, worker_factory):
@@ -355,3 +399,23 @@ async def test_lease_is_renewed_while_a_job_runs(worker_factory, session, sessio
     await session.refresh(job)
     assert job.status == "running" and job.locked_at > datetime.now(UTC) - timedelta(minutes=1)
     assert worker.heartbeat.exists()
+
+
+async def test_a_concept_list_cut_off_is_asked_again_shorter_not_locally(
+    api, sample_pdf, worker_factory, fake_llm
+):
+    original, hosts = fake_llm.handler, []
+
+    def handler(request):
+        hosts.append(request.url.host)
+        if '"course_concepts"' in request.content.decode():
+            cut = {"choices": [{"message": {"content": "{"}, "finish_reason": "length"}]}
+            return httpx.Response(200, json=cut)
+        return original(request)
+
+    fake_llm.handler = handler
+    token, body = await _upload(api, sample_pdf)
+    await _drain(worker_factory(fake_llm.client()))
+    course = await api.client.get(f"/courses/{body['course_id']}", headers=api.bearer(token))
+    assert course.json()["concept_source"] == "primary"
+    assert "ollama.test" not in hosts  # the local model takes minutes
