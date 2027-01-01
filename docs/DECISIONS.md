@@ -50,7 +50,7 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
 - **Spec:** 3 formats generated concurrently with LangGraph `Send`.
 - **Built:** one call per section returns every missing (intelligence, level) pair (6 for
   Data + Information), so the source text is sent once. `Send` fans out over *sections* instead,
-  with bounded concurrency, and the first section is generated first.
+  with bounded concurrency, and the section being read is generated first (D21).
 - **Why:** a third of the requests and tokens. Measured: first 6 formats of a 30-page PDF in
   10–12 s including analysis (gate: < 60 s), about 3.1k prompt + 0.7–1.4k completion tokens per
   section. Provider prompt caching works: the stable prefix (rules, levels, the lesson's 3
@@ -131,9 +131,13 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
 
 - Two jobs run at once, so a quiz does not wait behind a lesson. A lease renewed every 10 s replaces
   a long fixed one; a job whose course is erased ends quietly and removes what it wrote.
-- While filling the rest of a lesson, calls leave 3,000 tokens of each minute's quota free for a
-  level or quiz a learner has just opened, and they wait only until enough tokens are back. A model
-  whose daily quota is used up is left alone until it returns.
+- Background calls leave 4,000 tokens of each minute's quota free, and let calls a learner is
+  waiting for go first. A model whose daily quota is used up is left alone until it returns.
+- A call goes to whichever hosted model has room now; the main one when both do. The local model is
+  always last: it needs minutes.
+- Groq refuses an answer that misses an empty field, and sends the answer with the error. We read
+  it and apply our own check, instead of paying for a second call.
+- If the concept list is cut off, the hosted model is asked for a shorter one before the local one.
 - Long PDFs get longer sections (about 10 a lesson). Contents pages are not taught.
 
 ## D15 · Drift monitoring (week 7)
@@ -177,6 +181,28 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
 - The parser still refuses `NaN` and broken Unicode, as `orjson` did. It is one commit: revert it
   once a fixed release exists.
 
+## D20 · Scanned pages are read with Tesseract
+
+- **Spec:** PDFs with a text layer. **Built:** a page without one is rendered and read by Tesseract
+  in the worker, four pages at a time. The page count, size and time limits still apply.
+- **New dependency, and why:** `tesseract-ocr` (Debian package, English) is free, runs offline on
+  the CPU and needs no Python package: it is called as a program. The image grows from 405 to
+  551 MB and the worker's memory limit is now 512 MB.
+- Words read with little confidence are dropped, and a page that stays unreadable is left out.
+- Footers and headers, which OCR reads a little differently on each page, are compared by their
+  words. This also drops a few short lines of real text (about 8 in 34 pages).
+- Text outside the visible page is ignored: one PDF had half a page of it.
+- **Measured** on purpose-made bad scans (150 dpi, tilted, noisy, one page sideways): 99% of the
+  words found; 11 pages in 10 s, 34 pages in 38 s.
+
+## D21 · Lessons are written as they are read
+
+- **Spec:** the whole lesson after upload. **Built:** the first three sections after upload, then
+  the section being read and the two after it. An unread section costs nothing.
+- A learner who jumps to an unwritten section waits for it; it goes ahead of the background work.
+- The prompt asks for 3 to 5 blocks and 100 to 170 words. A format under 40 words, from a section
+  that has more to say, is written once more and the better one is kept.
+
 ## Measured against the acceptance targets
 
 On the development laptop (i5-8365U, 8 GB for Docker), 2027-01-01. "Mock" is the kind cluster with
@@ -184,8 +210,8 @@ a mock LLM: it shows what our own code costs, not what a learner waits with a re
 
 | Target | Result | Met |
 | --- | --- | --- |
-| First 3 formats of a 30-page PDF in < 60 s | 34 pages: 18.0 s with quota left, 61.8 s with the main model's daily quota used up. Mock, 1 page: 0.7 s | Only with quota left |
-| An opened level in < 20 s | 20.5 s with the main model's quota used up. Not measured since the last fixes with quota left (474.6 s before them). Mock: 0.6 s | **No** |
+| First 3 formats of a 30-page PDF in < 60 s | 34 pages: 7.8 s with quota left, 61.8 s with the main model's daily quota used up (before D21). Scan of 11 pages with the mock: 13.1 s | Only with quota left |
+| An opened level in < 20 s | 52.5 s for a script that answers the first quiz at once, so the minute's quota is still in use. Learner-first calls and fewer rewrites came after that run and are not measured yet. Mock: 0.6 s | **No** |
 | A re-upload costs 0 tokens | 0 calls, all formats from the cache | Yes |
 | Teacher, class code, shared lesson | Smoke test, Compose and kind | Yes |
 | Bad tokens, roles, owners and reused refresh tokens refused | Tests and smoke test | Yes |
@@ -195,17 +221,28 @@ a mock LLM: it shows what our own code costs, not what a learner waits with a re
 | Drift simulation fires both alerts | Both fire in Prometheus and Grafana; usual traffic fires none | Yes |
 | CI on every PR in < 5 min, CD to kind | kind smoke test passes on the laptop. The workflows have not run on GitHub yet | **Not measured** |
 | `app` profile <= 1.5 GB RAM | About 0.75 GB | Yes |
-| <= 35K tokens per 30-page lesson | 34 pages: 72K so far with two quizzes, 31K of it cached prompt, and the quota ran out before the lesson was complete | **No** |
+| <= 35K tokens per 30-page lesson | 34 pages, 8 of 10 sections, 3 levels on the first ones: about 105K, 35K of it cached prompt. The run rewrote far more formats than the rule does now; not measured since | **No** |
 | >= 95% NLI pass rate on the golden set | Not run on the golden set: no quota left | **Not measured** |
+
+`scripts/smoke.py` compares the 35K target with the tokens the provider did not serve from its
+cache, and prints both figures; the 105K above counts everything.
+
+**Lesson quality, before and after the longer prompt** (72 and 40 formats, different sections, so
+an indication only): 1.6 to 2.5 blocks per format, about 70% more text, and 47% to 10% of formats
+with a single block. Share of claims the NLI model finds in the source: Data 0.93 to 0.87,
+Information 0.77 to 0.76, Knowledge 0.55 (not scored before). `gpt-oss-20b` scores lower than
+`gpt-oss-120b`. The golden set has not been run on the new prompt: no quota left.
 
 Test coverage of the services and the shared library: 88% (gate: 70%).
 
 ## Known limits
 
 - **Groq free tier:** 200K tokens a day and 8K a minute per model. Whole lessons take minutes in the
-  background, and a day's quota is a handful of long PDFs. `MAX_COURSES_PER_DAY` (default 5)
-  protects it.
-- `gpt-oss` models sometimes break the strict JSON schema (HTTP 400); the other model answers.
+  background, and a day's quota is one or two long PDFs read to the end at every level.
+  `MAX_COURSES_PER_DAY` (default 5) limits uploads, not reading. The quota comes back over 24 h.
+- `gpt-oss` models sometimes break the strict JSON schema beyond repair; the other model answers.
+- A scan counts toward the 20 MB upload limit, and scans are heavy: about 30 pages.
+- OCR reads printed English. Handwriting, formulas and the text inside figures are not reliable.
 - The local Ollama fallback needs about 3.5 minutes for the concept step alone on this laptop
   (i5-8365U, no GPU).
 - Some PDFs store "fi" and "ff" as single glyphs without a text mapping; they read as "f"

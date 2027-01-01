@@ -2,7 +2,8 @@
 
 Turn one course PDF into lessons shaped for Gardner's 9 intelligences, and climb them from Data to
 Wisdom (DIKW). A short test finds how you learn best, the lesson comes in your top three formats,
-and a level opens once its quizzes show that you master the one before.
+and a level opens once its quizzes show that you master the one before. Scanned PDFs work too, and
+sections are written as you read, so the first lesson is there in seconds.
 
 - **Spec:** [docs/CAHIER_DES_CHARGES.md](docs/CAHIER_DES_CHARGES.md)
 - **Where the build differs from it, and what was measured:** [docs/DECISIONS.md](docs/DECISIONS.md)
