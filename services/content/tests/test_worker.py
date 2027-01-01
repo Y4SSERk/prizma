@@ -98,10 +98,7 @@ async def test_upload_to_first_formats(api, sample_pdf, worker_factory, fake_llm
     assert gen_job["result"]["generated"] == 6 * total and gen_job["result"]["missing"] == 0
 
 
-async def test_deeper_level_generated_on_demand_once(
-    api, sample_pdf, worker_factory, fake_llm, core
-):
-    core.unlocked.add("knowledge")
+async def test_deeper_level_generated_on_demand_once(api, sample_pdf, worker_factory, fake_llm):
     token, body = await _upload(api, sample_pdf)
     h, cid = api.bearer(token), body["course_id"]
     worker = worker_factory(fake_llm.client())

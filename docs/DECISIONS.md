@@ -119,8 +119,12 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
 
 ## D13 · Who opens a level, and when (week 5)
 
-- Mastery is the knowledge-tracing probability averaged over a level's concepts; 0.85 opens the
-  next level, under 0.6 says "read again". Two clean rounds of a quiz are usually needed: one could
+- **Changed on 2027-01-01, on request:** the spec closed Knowledge and Wisdom until the level before
+  was mastered. They can now be read at any time, marked "not ready yet"; only their quizzes wait,
+  for every level before them (Data as well as Information). Reading ahead spends LLM quota on
+  levels a learner may not reach: the section opened and the two after it, cached afterwards.
+- Mastery is the knowledge-tracing probability averaged over a level's concepts; 0.85 passes the
+  level, under 0.6 says "read again". Two clean rounds of a quiz are usually needed: one could
   be luck.
 - content-service asks core-service with the user's own JWT, so it never decides access alone.
 - A wrong answer shows the page to read again, not the right option.

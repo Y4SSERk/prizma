@@ -49,8 +49,9 @@ class Caller:
         except CoreUnavailable:
             raise _core_down() from None
 
-    async def check_level(self, course: Course, level: DikwLevel) -> None:
-        """Knowledge and Wisdom open on mastery (F14). The teacher of a class course may preview."""
+    async def check_quiz(self, course: Course, level: DikwLevel) -> None:
+        """Every level can be read; the quizzes of Knowledge and Wisdom open on mastery (F14).
+        The teacher of a class course may preview them."""
         if level in (DikwLevel.DATA, DikwLevel.INFORMATION):
             return
         if course.class_id is not None and course.owner_id == self.id:
@@ -60,7 +61,10 @@ class Caller:
         except CoreUnavailable:
             raise _core_down() from None
         if level not in unlocked:
-            raise HTTPException(status.HTTP_403_FORBIDDEN, "This level is still locked")
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "This quiz opens when you have passed the quizzes of the levels before it",
+            )
 
 
 CallerDep = Annotated[Caller, Depends()]

@@ -61,9 +61,9 @@ def next_step(mastery: float) -> NextStep:
 
 
 def level_unlocked(level: str, mastered: set[str]) -> bool:
-    """Data and Information are ready at upload; each deeper level needs the one before it."""
+    """Whose quiz may be taken: Data and Information at once, a deeper level after all before it."""
     position = LEVELS.index(level)
-    return position <= 1 or LEVELS[position - 1] in mastered
+    return position <= 1 or mastered.issuperset(LEVELS[:position])
 
 
 def next_review(

@@ -69,7 +69,7 @@ async def get_quiz(
 ) -> QuizOut:
     if course.status == CourseStatus.FAILED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Course processing failed")
-    await caller.check_level(course, level)
+    await caller.check_quiz(course, level)
     out = QuizOut(status="ready", course_id=course.id, level=level)
     quiz = await session.scalar(
         select(Quiz).where(Quiz.course_id == course.id, Quiz.dikw_level == level)

@@ -77,9 +77,10 @@ def test_next_step_thresholds(p, step):
 def test_levels_open_one_after_the_other():
     assert level_unlocked("data", set()) and level_unlocked("information", set())
     assert not level_unlocked("knowledge", {"data"})
-    assert level_unlocked("knowledge", {"information"})
+    assert not level_unlocked("knowledge", {"information"})
+    assert level_unlocked("knowledge", {"data", "information"})
     assert not level_unlocked("wisdom", {"data", "information"})
-    assert level_unlocked("wisdom", {"knowledge"})
+    assert level_unlocked("wisdom", {"data", "information", "knowledge"})
 
 
 def test_leitner_boxes():

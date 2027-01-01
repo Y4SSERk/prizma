@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   diagramCode,
   dialogueTurns,
+  levelList,
+  LEVELS,
+  missingBefore,
   INTELLIGENCES,
   intelligence,
   isLevel,
@@ -91,4 +94,32 @@ it("has nine intelligences, and only real levels pass as routes", () => {
 it("names pages", () => {
   expect(pages(3, 3)).toBe("Page 3");
   expect(pages(3, 5)).toBe("Pages 3 to 5");
+});
+
+describe("levels read ahead of time", () => {
+  const passed = (...done: string[]) => ({
+    course_id: "c",
+    answered: 0,
+    correct: 0,
+    levels: LEVELS.map(({ id }) => ({
+      level: id,
+      unlocked: false,
+      mastered: done.includes(id),
+      mastery: null,
+      next_step: null,
+      concepts: [],
+    })),
+  });
+  it("names every earlier level that is not passed", () => {
+    expect(missingBefore("knowledge", passed())).toEqual(["data", "information"]);
+    expect(missingBefore("knowledge", passed("information"))).toEqual(["data"]);
+    expect(missingBefore("knowledge", passed("data", "information"))).toEqual([]);
+    expect(missingBefore("wisdom", passed("data", "information"))).toEqual(["knowledge"]);
+    expect(missingBefore("information", passed())).toEqual([]);
+    expect(missingBefore("wisdom", undefined)).toEqual([]); // still loading: no false alarm
+  });
+  it("lists them in words", () => {
+    expect(levelList(["data"])).toBe("Data");
+    expect(levelList(["data", "information", "knowledge"])).toBe("Data, Information and Knowledge");
+  });
 });

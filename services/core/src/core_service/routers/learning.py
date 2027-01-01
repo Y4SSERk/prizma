@@ -177,7 +177,9 @@ async def submit_attempt(
     await session.execute(select(User.id).where(User.id == user.id).with_for_update())
     mastered = await _mastered(session, user.id, quiz.course_id)
     if not level_unlocked(quiz.level, mastered) and not await _can_preview(quiz, user, session):
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "This level is still locked")
+        raise HTTPException(
+            status.HTTP_403_FORBIDDEN, "Pass the quizzes of the levels before this one first"
+        )
 
     state: AssessmentState = await graph.ainvoke(
         {
@@ -219,9 +221,13 @@ async def submit_attempt(
     unlocked = None
     if next_step(level_mastery) == "advance" and quiz.level not in mastered:
         session.add(LevelMastered(user_id=user.id, course_id=quiz.course_id, dikw_level=quiz.level))
-        deeper = LEVELS[LEVELS.index(quiz.level) + 1 :][:1]
-        if deeper and not level_unlocked(deeper[0], mastered):
-            unlocked = deeper[0]
+        now_mastered = mastered | {quiz.level}
+        opened = (
+            lv
+            for lv in LEVELS
+            if level_unlocked(lv, now_mastered) and not level_unlocked(lv, mastered)
+        )
+        unlocked = next(opened, None)
     await session.commit()
 
     return AttemptOut(

@@ -134,8 +134,7 @@ async def test_unknown_level_rejected(api, sample_pdf):
     assert r.status_code == 422
 
 
-async def test_level_pending_while_course_is_analysed(api, sample_pdf, core):
-    core.unlocked.add("wisdom")
+async def test_level_pending_while_course_is_analysed(api, sample_pdf):
     token = api.token()
     body = (await api.upload(token, sample_pdf)).json()
     r = await api.client.get(

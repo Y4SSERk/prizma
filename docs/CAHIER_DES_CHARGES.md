@@ -69,7 +69,7 @@ Three human roles and one machine role; every request carries a JWT role claim o
 
 **Business rules**
 
-- A learner moves up a DIKW level only after mastery ≥ 0.85 on the current one; the next level is generated at that moment if not cached.
+- Every DIKW level can be read at any time and is generated when first opened. Knowledge and Wisdom are marked “not ready yet”, and their quizzes stay closed, until the learner has mastery ≥ 0.85 on every level before them.
 - Classroom generates content once per group (Classroom-lite in MVP: once per class), never per student.
 - A generated format is cached by `(chunk_hash, intelligence, dikw_level, prompt_version)`; near-duplicate chunks (cosine ≥ 0.97) reuse the cached output.
 
@@ -81,7 +81,7 @@ The app runs in about 1.4 GB of RAM; MLflow, Airflow and monitoring start only w
 | --- | --- |
 | API latency (CRUD, grading, routing) | p95 < 200 ms |
 | Inference latency (DIKW tag, KT, grading) | p95 < 100 ms per request; batch of 32 chunks < 500 ms |
-| Time to first content (30-page PDF) | Data + Information formats readable < 60 s; a deeper level < 20 s when unlocked |
+| Time to first content (30-page PDF) | Data + Information formats readable < 60 s; a deeper level < 20 s when opened |
 | LLM cost | ≤ 35k tokens per 30-page lesson (levels on demand + prompt caching) |
 | Availability (local/kind) | Restart on failure; liveness + readiness probes |
 | Security | JWT RS256, hashed API keys, OWASP API Top 10 checklist, no secrets in Git |
@@ -333,7 +333,7 @@ The biggest savings come from generating less, computing once, and running heavy
 
 | Lever | Rule | Effect |
 | --- | --- | --- |
-| Progressive delivery | Data + Information generated first; deeper levels on unlock | First content < 60 s |
+| Progressive delivery | Data + Information generated first; deeper levels when opened | First content < 60 s |
 | Parallel fan-out | 3 formats generated concurrently (LangGraph `Send`) | Wall time ≈ slowest format, not the sum |
 | Prompt caching | Shared PDF context sent as a cached prefix | Faster and cheaper repeat calls |
 | Batching | Concept extraction per group of chunks; embeddings and NLI in batches of 32 | Fewer calls, full CPU use |
@@ -415,7 +415,7 @@ The main risk is scope versus time, handled by the 9-week plan and the buffer ru
 **Acceptance criteria (MVP)**
 
 - [ ] A student signs up, takes the MI test, uploads a 30-page PDF and reads the first 3 adapted formats in < 60 s.
-- [ ] Unlocking a level (mastery ≥ 0.85) generates or serves it in < 20 s; a re-upload costs 0 LLM tokens.
+- [ ] Opening a deeper level generates or serves it in < 20 s; a re-upload costs 0 LLM tokens.
 - [ ] A teacher creates a class; a student joins by code; both see the class lesson.
 - [ ] Expired, wrong-role, other-user and reused-refresh-token requests are rejected (tests green).
 - [ ] `/predict/*` rejects calls without a valid API key; every SQLite prediction row has a `model_version`.

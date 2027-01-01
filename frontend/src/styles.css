@@ -745,10 +745,25 @@ progress::-moz-progress-bar {
   color: var(--teal-ink);
   font-weight: 500;
 }
-.levels .locked {
+.levels .early > * {
   background: none;
   border-style: dashed;
+}
+.levels .early strong {
   color: var(--muted);
+}
+.levels .early a > span {
+  color: var(--clay-ink);
+}
+.early-note {
+  margin: -0.75rem 0 2rem;
+  padding: 0.9rem 1.1rem;
+  background: color-mix(in srgb, var(--clay) 12%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--clay) 35%, transparent);
+  border-radius: 12px;
+}
+.early-note p {
+  margin: 0;
 }
 .reader {
   display: grid;

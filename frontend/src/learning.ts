@@ -1,4 +1,4 @@
-import type { Level, NextStep } from "./types";
+import type { Level, NextStep, Progress } from "./types";
 
 export interface Intelligence {
   id: string;
@@ -33,6 +33,22 @@ export const levelName = (id: Level) => LEVELS.find((l) => l.id === id)!.name;
 export const isLevel = (id: string | undefined): id is Level => LEVELS.some((l) => l.id === id);
 
 export const ADVANCE_FROM = 0.85;
+
+/** The levels to pass before this one: empty when the learner is ready, or not known yet. */
+export function missingBefore(level: Level, progress: Progress | undefined): Level[] {
+  const at = LEVELS.findIndex((l) => l.id === level);
+  if (!progress || at < 2) return [];
+  const mastered = new Set(progress.levels.filter((l) => l.mastered).map((l) => l.level));
+  return LEVELS.slice(0, at)
+    .map((l) => l.id)
+    .filter((id) => !mastered.has(id));
+}
+
+/** "Data", "Data and Information", "Data, Information and Knowledge" */
+export function levelList(ids: Level[]): string {
+  const names = ids.map(levelName);
+  return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
+}
 
 export const STEP_TEXT: Record<NextStep, string> = {
   remediate: "Read again",

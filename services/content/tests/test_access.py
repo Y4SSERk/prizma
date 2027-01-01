@@ -93,34 +93,39 @@ async def test_profile_comes_from_the_mi_test_or_the_class(api, core, sample_pdf
     assert top[forced["course_id"]] == order[:3]
 
 
-async def test_locked_levels_are_refused(api, core, sample_pdf):
+async def test_deeper_levels_can_be_read_but_their_quizzes_wait(api, core, sample_pdf):
     token = api.token()
     cid = (await api.upload(token, sample_pdf)).json()["course_id"]
     h = api.bearer(token)
     for level in ("knowledge", "wisdom"):
-        for path in (f"/lessons/{cid}/levels/{level}", f"/courses/{cid}/quizzes/{level}"):
-            assert (await api.client.get(path, headers=h)).status_code == 403
+        read = await api.client.get(f"/lessons/{cid}/levels/{level}", headers=h)
+        quiz = await api.client.get(f"/courses/{cid}/quizzes/{level}", headers=h)
+        assert (read.status_code, quiz.status_code) == (202, 403)
     core.unlocked.add("knowledge")
-    assert (await api.client.get(f"/lessons/{cid}/levels/knowledge", headers=h)).status_code == 202
-    assert (await api.client.get(f"/lessons/{cid}/levels/wisdom", headers=h)).status_code == 403
+    for level, status in (("knowledge", 202), ("wisdom", 403)):
+        quiz = await api.client.get(f"/courses/{cid}/quizzes/{level}", headers=h)
+        assert quiz.status_code == status
 
 
-async def test_the_class_teacher_previews_locked_levels(api, core, sample_pdf):
+async def test_the_class_teacher_previews_closed_quizzes(api, core, sample_pdf):
     teacher, student, _, cid = await _class_course(api, core, sample_pdf)
-    path = f"/lessons/{cid}/levels/wisdom"
+    path = f"/courses/{cid}/quizzes/wisdom"
     as_teacher = api.bearer(api.token("teacher", teacher))
     assert (await api.client.get(path, headers=as_teacher)).status_code == 202
     as_student = api.bearer(api.token(sub=student))
     assert (await api.client.get(path, headers=as_student)).status_code == 403
 
 
-async def test_core_outage_closes_gates_but_not_open_levels(api, core, sample_pdf):
+async def test_core_outage_closes_quizzes_but_not_own_lessons(api, core, sample_pdf):
     token = api.token()
     cid = (await api.upload(token, sample_pdf)).json()["course_id"]
     core.down = True
     h = api.bearer(token)
-    assert (await api.client.get(f"/lessons/{cid}/levels/data", headers=h)).status_code == 202
-    locked = await api.client.get(f"/lessons/{cid}/levels/wisdom", headers=h)
+    for level in ("data", "wisdom"):
+        assert (
+            await api.client.get(f"/lessons/{cid}/levels/{level}", headers=h)
+        ).status_code == 202
+    locked = await api.client.get(f"/courses/{cid}/quizzes/wisdom", headers=h)
     assert locked.status_code == 503 and "retry-after" in locked.headers
 
 

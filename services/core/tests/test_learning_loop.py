@@ -57,9 +57,12 @@ async def test_mastery_updates_after_each_quiz(client, learner, services):
     assert (await client.get("/progress", headers=auth)).json() == [progress]
 
 
-async def test_mastering_information_unlocks_knowledge_for_good(client, learner, services):
+async def test_mastering_data_and_information_unlocks_knowledge_for_good(client, learner, services):
     user, auth = learner
     info = services.add_quiz(user["id"])
+    data = services.add_quiz(user["id"], level="data", course_id=info["course_id"])
+    services.mastery = 0.9
+    assert (await submit(client, auth, data)).json()["unlocked_level"] is None
     deeper = services.add_quiz(user["id"], level="knowledge", course_id=info["course_id"])
     assert (await submit(client, auth, deeper)).status_code == 403
     services.mastery = 0.849
@@ -73,6 +76,18 @@ async def test_mastering_information_unlocks_knowledge_for_good(client, learner,
     assert (await submit(client, auth, deeper)).status_code == 201
     levels = (await client.get(f"/progress/{info['course_id']}", headers=auth)).json()["levels"]
     assert [x["unlocked"] for x in levels] == [True, True, True, False]
+
+
+async def test_knowledge_opens_whichever_quiz_is_passed_last(client, learner, services):
+    user, auth = learner
+    info = services.add_quiz(user["id"])
+    data = services.add_quiz(user["id"], level="data", course_id=info["course_id"])
+    deeper = services.add_quiz(user["id"], level="knowledge", course_id=info["course_id"])
+    services.mastery = 0.9
+    assert (await submit(client, auth, info)).json()["unlocked_level"] is None
+    assert (await submit(client, auth, deeper)).status_code == 403
+    assert (await submit(client, auth, data)).json()["unlocked_level"] == "knowledge"
+    assert (await submit(client, auth, deeper)).status_code == 201
 
 
 async def test_mastering_data_does_not_announce_an_open_level(client, learner, services):

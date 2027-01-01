@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { api } from "../api";
+import { api, ApiError } from "../api";
 import { useAction, useLoad } from "../hooks";
 import { ADVANCE_FROM, levelName, STEP_TEXT } from "../learning";
 import type { Attempt, Level, Question, Quiz } from "../types";
@@ -11,8 +11,8 @@ function Advice({ result, courseId }: { result: Attempt; courseId: string }) {
     return (
       <div className="advice open">
         <p>
-          <strong>{levelName(result.unlocked_level)} is open.</strong> You have mastered{" "}
-          {levelName(level)}.
+          <strong>You are ready for {levelName(result.unlocked_level)}.</strong> You have mastered{" "}
+          {levelName(level)}, and its quiz is open.
         </p>
         <Link to={`/lesson/${courseId}/${result.unlocked_level}`} className="button">
           Go to {levelName(result.unlocked_level)}
@@ -69,6 +69,15 @@ export function QuizPage({
   );
   const back = <Link to={`/lesson/${courseId}/${level}`}>Back to the lesson</Link>;
 
+  if (quiz.error instanceof ApiError && quiz.error.status === 403) {
+    return (
+      <div className="narrow">
+        <h1>You are not ready for this quiz yet</h1>
+        <p>It opens when you have passed the quizzes of the levels before {levelName(level)}.</p>
+        <p>{back}</p>
+      </div>
+    );
+  }
   if (quiz.error && !quiz.data) return <Failure error={quiz.error} retry={quiz.reload} />;
   if (!quiz.data) return <Waiting>Opening the quiz</Waiting>;
   if (quiz.data.status === "generating") {

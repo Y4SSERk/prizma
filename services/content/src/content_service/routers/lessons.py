@@ -2,8 +2,9 @@
 
 Sections are written as they are read: the first three at upload, then the section asked for and
 the two after it. Asking for one that is missing queues it (once) and returns what is ready so far
-with 202; 200 means everything around the section asked for is ready. Knowledge and Wisdom answer
-403 until core-service reports the level before them as mastered (>= 0.85).
+with 202; 200 means everything around the section asked for is ready. Every level can be read at any
+time, and is written when it is first opened; the quizzes stay closed until the levels before them
+are mastered (access.py).
 """
 
 import uuid
@@ -13,7 +14,7 @@ from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlalchemy import select
 
 from content_service import jobqueue
-from content_service.access import CallerDep, ReadableCourse
+from content_service.access import ReadableCourse
 from content_service.cache import format_key
 from content_service.db import SessionDep
 from content_service.models import AdaptedOutput, CourseStatus, DikwLevel, Job, Section
@@ -137,13 +138,11 @@ async def lesson_overview(course: ReadableCourse, session: SessionDep) -> Lesson
 async def lesson_level(
     level: DikwLevel,
     course: ReadableCourse,
-    caller: CallerDep,
     session: SessionDep,
     response: Response,
     section: Annotated[int, Query(ge=0, description="the section being read")] = 0,
 ) -> LevelOut:
     course_id = course.id
-    await caller.check_level(course, level)
     if course.status == CourseStatus.FAILED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Course processing failed")
     intel = list(course.top_intelligences)

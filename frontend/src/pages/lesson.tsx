@@ -1,8 +1,8 @@
 import { useState } from "react";
-import { api, ApiError } from "../api";
+import { api } from "../api";
 import { Blocks } from "../blocks";
 import { go, useAction, useLoad } from "../hooks";
-import { intelligence, LEVELS, levelName, pages } from "../learning";
+import { intelligence, levelList, levelName, LEVELS, missingBefore, pages } from "../learning";
 import type { Chunk, Course, Format, Level, LevelLesson, Progress, User } from "../types";
 import { Failure, Link, Mastery, Problem, Waiting } from "../ui";
 
@@ -20,33 +20,25 @@ function LevelSteps({
   return (
     <nav className="levels" aria-label="Levels">
       <ol>
-        {LEVELS.map((step, i) => {
+        {LEVELS.map((step) => {
           const state = progress?.levels.find((l) => l.level === step.id);
-          const open = i < 2 || preview || state?.unlocked;
-          const inside = (
-            <>
-              <strong>{step.name}</strong>
-              <span>
-                {state?.mastered
-                  ? "Mastered"
-                  : open
-                    ? step.hint
-                    : `Opens when ${levelName(LEVELS[i - 1]!.id)} is mastered`}
-              </span>
-            </>
-          );
+          const missing = preview ? [] : missingBefore(step.id, progress);
+          const kind = state?.mastered ? "mastered" : missing.length ? "early" : undefined;
           return (
-            <li key={step.id} className={state?.mastered ? "mastered" : undefined}>
-              {open ? (
-                <Link
-                  to={`/lesson/${courseId}/${step.id}`}
-                  aria-current={step.id === level ? "step" : undefined}
-                >
-                  {inside}
-                </Link>
-              ) : (
-                <span className="locked">{inside}</span>
-              )}
+            <li key={step.id} className={kind}>
+              <Link
+                to={`/lesson/${courseId}/${step.id}`}
+                aria-current={step.id === level ? "step" : undefined}
+              >
+                <strong>{step.name}</strong>
+                <span>
+                  {kind === "mastered"
+                    ? "Mastered"
+                    : kind === "early"
+                      ? `Not ready yet: pass ${levelList(missing)} first`
+                      : step.hint}
+                </span>
+              </Link>
             </li>
           );
         })}
@@ -153,6 +145,8 @@ export function LessonPage({
 
   const state = progress.data?.levels.find((l) => l.level === level);
   const preview = user.role === "teacher" && c.class_id !== null;
+  const missing = preview ? [] : missingBefore(level, progress.data);
+  const quizLevel = missing[0] ?? level;
   const data = lesson.data;
   const sections = data?.sections ?? [];
   const section = sections.find((s) => s.ord === picked) ?? sections[0];
@@ -179,14 +173,18 @@ export function LessonPage({
       </header>
       <LevelSteps courseId={courseId} level={level} progress={progress.data} preview={preview} />
 
+      {missing.length > 0 && (
+        <aside className="early-note">
+          <p>
+            <strong>You are not ready for {levelName(level)} yet.</strong> You can read ahead, but
+            pass the {levelList(missing)} {missing.length === 1 ? "quiz" : "quizzes"} first: the{" "}
+            {levelName(level)} quiz opens after that.
+          </p>
+        </aside>
+      )}
+
       {lesson.error && !data ? (
-        lesson.error instanceof ApiError && lesson.error.status === 403 ? (
-          <div className="failure">
-            <p>This level is still locked. Master the level before it with its quiz.</p>
-          </div>
-        ) : (
-          <Failure error={lesson.error} retry={lesson.reload} />
-        )
+        <Failure error={lesson.error} retry={lesson.reload} />
       ) : !section ? (
         <Waiting>
           {c.status === "queued"
@@ -247,8 +245,8 @@ export function LessonPage({
                 ) : (
                   <span />
                 )}
-                <Link to={`/lesson/${courseId}/quiz/${level}`} className="button">
-                  Take the {levelName(level)} quiz
+                <Link to={`/lesson/${courseId}/quiz/${quizLevel}`} className="button">
+                  Take the {levelName(quizLevel)} quiz
                 </Link>
               </div>
             </article>
