@@ -21,10 +21,15 @@ export function SignInPage({ joining, done }: { joining: boolean; done: () => Pr
     <div className="welcome">
       <div className="pitch">
         <p className="brand">
-          <img src="/prism.svg" alt="" width="36" height="36" />
+          <img src="/prism.svg" alt="" width="30" height="30" />
           Prizma
         </p>
-        <h1>One course. Nine ways to learn it.</h1>
+        <p className="eyebrow">Adaptive learning platform</p>
+        <h1>
+          One lesson.
+          <br />
+          Nine minds.
+        </h1>
         <p className="lead">
           Upload a course PDF. Prizma finds how you learn best, then rewrites each section for your
           three strongest intelligences.

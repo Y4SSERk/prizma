@@ -1,7 +1,7 @@
 import type { AnchorHTMLAttributes, ReactNode } from "react";
 import type { ApiError } from "./api";
 import { go } from "./hooks";
-import { ADVANCE_FROM, bandHeights, INTELLIGENCES, percent } from "./learning";
+import { ADVANCE_FROM, INTELLIGENCES, percent, rayWidth } from "./learning";
 
 export function Link({ to, ...rest }: { to: string } & AnchorHTMLAttributes<HTMLAnchorElement>) {
   return (
@@ -64,7 +64,7 @@ export function Mastery({ value, label }: { value: number; label: string }) {
   );
 }
 
-/** One ray in, nine bands out: the wider the band, the stronger the intelligence. */
+/** One beam in, nine rays out: the thicker the ray, the stronger the intelligence. */
 export function Spectrum({
   scores,
   play = false,
@@ -74,48 +74,45 @@ export function Spectrum({
   play?: boolean;
   gardner?: boolean;
 }) {
-  const H = 432;
-  const heights = bandHeights(scores ?? INTELLIGENCES.map(() => 0.5), H, 30);
   const described = INTELLIGENCES.map((i, n) =>
     scores ? `${i.gardner} ${percent(scores[n] ?? 0)}` : i.gardner,
   ).join(", ");
-  let top = 0;
-  const bands = INTELLIGENCES.map((item, n) => {
-    const y = top;
-    const height = heights[n] ?? 0;
-    top += height;
-    // Leaves the glass as a thin ray, opens up, then runs level so the name sits on its colour.
-    const x = 170 + n * 3.6;
-    const from = 178 + n * 8;
-    const points = [
-      [x, from],
-      [385, y],
-      [640, y],
-      [640, y + height],
-      [385, y + height],
-      [x + 3.6, from + 8],
-    ];
-    return { item, points: points.join(" "), middle: y + height / 2 };
-  });
   return (
     <svg
       className={play ? "spectrum play" : "spectrum"}
-      viewBox="0 0 640 432"
+      viewBox="0 0 600 400"
       role="img"
       aria-label={`${scores ? "Profile" : "The nine intelligences"}: ${described}`}
     >
-      <polygon className="ray" points="0,222 128,208 128,216 0,234" />
-      <g className="bands">
-        {bands.map(({ item, points }) => (
-          <polygon key={item.id} fill={item.color} points={points} />
-        ))}
-        {bands.map(({ item, middle }) => (
-          <text key={item.id} x="626" y={middle + 7} textAnchor="end">
-            {gardner ? item.gardner : item.name}
-          </text>
-        ))}
+      <defs>
+        <linearGradient id="glass" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0" stopColor="#ffffff" />
+          <stop offset="1" stopColor="#e3ded2" />
+        </linearGradient>
+      </defs>
+      <line className="source" x1="4" y1="210" x2="112" y2="210" pathLength={1} />
+      <g className="rays">
+        {INTELLIGENCES.map((item, n) => {
+          const from = 205 + (n - 4) * 5;
+          const edge = 159 + ((from - 88) * 90) / 230; // on the slanted side of the glass
+          const to = 24 + n * 44;
+          return (
+            <g key={item.id} style={{ "--n": n } as never}>
+              <path
+                d={`M${edge} ${from}C270 ${from} 280 ${to} 345 ${to}`}
+                pathLength={1}
+                stroke={item.color}
+                strokeWidth={scores ? rayWidth(scores[n] ?? 0) : 3}
+              />
+              <text x="362" y={to + 6}>
+                {gardner ? item.gardner : item.name}
+                {scores && ` ${percent(scores[n] ?? 0)}`}
+              </text>
+            </g>
+          );
+        })}
       </g>
-      <polygon className="prism" points="150,96 232,318 68,318" />
+      <path className="glass" d="M158 88 248 318H68Z" />
     </svg>
   );
 }

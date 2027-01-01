@@ -1,15 +1,18 @@
 import { describe, expect, it } from "vitest";
-import { bandHeights, diagramCode, INTELLIGENCES, intelligence, isLevel, pages, tableRows } from "./learning";
+import {
+  diagramCode,
+  INTELLIGENCES,
+  intelligence,
+  isLevel,
+  pages,
+  rayWidth,
+  tableRows,
+} from "./learning";
 
-describe("bandHeights", () => {
-  it("fills the picture and keeps weak bands readable", () => {
-    const heights = bandHeights([1, 0, 0.5, 0, 0, 0, 0, 0, 0], 432, 30);
-    expect(heights.reduce((a, b) => a + b)).toBeCloseTo(432);
-    expect(Math.min(...heights)).toBe(30);
-    expect(heights[0]).toBeGreaterThan(heights[2]!);
-  });
-  it("is flat when every score is zero", () => {
-    expect(new Set(bandHeights(Array(9).fill(0), 432, 30)).size).toBe(1);
+describe("rayWidth", () => {
+  it("makes strong scores stand out and keeps weak ones visible", () => {
+    expect(rayWidth(0)).toBeGreaterThanOrEqual(2);
+    expect(rayWidth(1)).toBeGreaterThan(2 * rayWidth(0.5));
   });
 });
 
@@ -22,7 +25,10 @@ describe("generated content", () => {
     expect(diagramCode(flow)).toBe(flow);
   });
   it("pads short table rows to the header's width", () => {
-    expect(tableRows(["Term | Meaning", "ATP"])).toEqual([["Term", "Meaning"], ["ATP", ""]]);
+    expect(tableRows(["Term | Meaning", "ATP"])).toEqual([
+      ["Term", "Meaning"],
+      ["ATP", ""],
+    ]);
     expect(tableRows([])).toEqual([]);
   });
   it("survives an unknown intelligence", () => {

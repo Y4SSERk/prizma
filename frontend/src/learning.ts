@@ -9,19 +9,19 @@ export interface Intelligence {
 
 // In the order core-service and content-service use; the colours follow the spectrum.
 export const INTELLIGENCES: Intelligence[] = [
-  { id: "linguistic", name: "Words", gardner: "Linguistic", color: "#b92c46" },
-  { id: "logical_mathematical", name: "Logic", gardner: "Logical-mathematical", color: "#b4500b" },
-  { id: "spatial", name: "Pictures", gardner: "Spatial", color: "#8a6500" },
-  { id: "bodily_kinesthetic", name: "Movement", gardner: "Bodily-kinesthetic", color: "#4a7612" },
-  { id: "musical", name: "Rhythm", gardner: "Musical", color: "#0a7a50" },
-  { id: "interpersonal", name: "People", gardner: "Interpersonal", color: "#09738a" },
-  { id: "intrapersonal", name: "Reflection", gardner: "Intrapersonal", color: "#245dbd" },
-  { id: "naturalistic", name: "Nature", gardner: "Naturalistic", color: "#6443c0" },
-  { id: "existential", name: "Big questions", gardner: "Existential", color: "#97349c" },
+  { id: "linguistic", name: "Words", gardner: "Linguistic", color: "#d4573b" },
+  { id: "logical_mathematical", name: "Logic", gardner: "Logical-mathematical", color: "#e08a3c" },
+  { id: "spatial", name: "Pictures", gardner: "Spatial", color: "#c9a33e" },
+  { id: "bodily_kinesthetic", name: "Movement", gardner: "Bodily-kinesthetic", color: "#7fa052" },
+  { id: "musical", name: "Rhythm", gardner: "Musical", color: "#3e9484" },
+  { id: "interpersonal", name: "People", gardner: "Interpersonal", color: "#4a7faf" },
+  { id: "intrapersonal", name: "Reflection", gardner: "Intrapersonal", color: "#5d5fae" },
+  { id: "naturalistic", name: "Nature", gardner: "Naturalistic", color: "#8d62a8" },
+  { id: "existential", name: "Big questions", gardner: "Existential", color: "#b05a82" },
 ];
 
 export const intelligence = (id: string): Intelligence =>
-  INTELLIGENCES.find((i) => i.id === id) ?? { id, name: id, gardner: id, color: "#20235a" };
+  INTELLIGENCES.find((i) => i.id === id) ?? { id, name: id, gardner: id, color: "#1e1d1b" };
 
 export const LEVELS: { id: Level; name: string; hint: string }[] = [
   { id: "data", name: "Data", hint: "The facts" },
@@ -42,13 +42,8 @@ export const STEP_TEXT: Record<NextStep, string> = {
 
 export const percent = (value: number) => `${Math.round(value * 100)}%`;
 
-/** Heights of the nine bands: a strong score is clearly wider, a weak one still readable. */
-export function bandHeights(scores: number[], total: number, smallest: number): number[] {
-  const weights = scores.map((s) => s * s);
-  const sum = weights.reduce((a, b) => a + b, 0);
-  const free = total - smallest * scores.length;
-  return weights.map((w) => smallest + free * (sum ? w / sum : 1 / scores.length));
-}
+/** Thickness of a ray: a strong score clearly stands out, a weak one is still visible. */
+export const rayWidth = (score: number) => 2 + 12 * score * score;
 
 /** "a | b" rows from the generator; short rows are padded to the header's width. */
 export function tableRows(items: string[]): string[][] {

@@ -48,7 +48,7 @@ function TestForm({ items, done }: { items: Test["items"]; done: () => void }) {
 
   return (
     <div className="test">
-      <p id="count">
+      <p id="count" className="eyebrow">
         Statement {at + 1} of {items.length}
       </p>
       <progress value={Object.keys(answers).length} max={items.length} aria-labelledby="count" />
@@ -155,7 +155,7 @@ export function ProfilePage() {
         <>
           <h1>You learn best with {listed(profile.top)}</h1>
           <p className="lead">
-            New lessons are written in these three ways. The wider a band, the more you recognised
+            New lessons are written in these three ways. The thicker a ray, the more you recognised
             yourself in its statements.
           </p>
           <Spectrum scores={profile.scores.map((s) => s.score)} gardner play />

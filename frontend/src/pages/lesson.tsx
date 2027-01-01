@@ -3,15 +3,7 @@ import { api, ApiError } from "../api";
 import { Blocks } from "../blocks";
 import { go, useAction, useLoad } from "../hooks";
 import { intelligence, LEVELS, levelName, pages } from "../learning";
-import type {
-  Chunk,
-  Course,
-  Format,
-  Level,
-  LevelLesson,
-  Progress,
-  User,
-} from "../types";
+import type { Chunk, Course, Format, Level, LevelLesson, Progress, User } from "../types";
 import { Failure, Link, Mastery, Problem, Waiting } from "../ui";
 
 function LevelSteps({
@@ -44,10 +36,7 @@ function LevelSteps({
             </>
           );
           return (
-            <li
-              key={step.id}
-              className={state?.mastered ? "mastered" : undefined}
-            >
+            <li key={step.id} className={state?.mastered ? "mastered" : undefined}>
               {open ? (
                 <Link
                   to={`/lesson/${courseId}/${step.id}`}
@@ -66,29 +55,18 @@ function LevelSteps({
   );
 }
 
-function Source({
-  chunks,
-  format,
-}: {
-  chunks: Chunk[] | undefined;
-  format: Format;
-}) {
-  const used = (chunks ?? []).filter((c) =>
-    format.source_chunks.includes(c.ord),
-  );
+function Source({ chunks, format }: { chunks: Chunk[] | undefined; format: Format }) {
+  const used = (chunks ?? []).filter((c) => format.source_chunks.includes(c.ord));
   return (
     <aside className="source" aria-label="Source in your PDF">
       <h3>In your PDF</h3>
       {format.flagged ? (
         <Problem>
-          Some sentences here could not be found in the PDF. Compare them with
-          the text below.
+          Some sentences here could not be found in the PDF. Compare them with the text below.
         </Problem>
       ) : (
         format.faithfulness !== null && (
-          <p className="note">
-            This text was checked against the passages below.
-          </p>
+          <p className="note">This text was checked against the passages below.</p>
         )
       )}
       {used.map((c) => (
@@ -129,8 +107,7 @@ export function LessonPage({
             signal,
           )
         : Promise.resolve(undefined),
-    (l) =>
-      l?.status === "generating" || l?.status === "pending" ? 2000 : null,
+    (l) => (l?.status === "generating" || l?.status === "pending" ? 2000 : null),
   );
   const chunks = useLoad(`chunks ${courseId} ${ready}`, (signal) =>
     ready
@@ -141,14 +118,12 @@ export function LessonPage({
     api.get<Progress>(`/core/progress/${courseId}`, signal),
   );
 
-  if (course.error && !course.data)
-    return <Failure error={course.error} retry={course.reload} />;
+  if (course.error && !course.data) return <Failure error={course.error} retry={course.reload} />;
   if (!course.data) return <Waiting>Opening the lesson</Waiting>;
   const c = course.data;
   const remove = () =>
     run(async () => {
-      if (!window.confirm(`Delete “${c.title}” and everything made from it?`))
-        return;
+      if (!window.confirm(`Delete “${c.title}” and everything made from it?`)) return;
       await api.remove(`/content/courses/${courseId}`);
       go("/");
     });
@@ -158,23 +133,17 @@ export function LessonPage({
       <div className="narrow">
         <h1>{c.title}</h1>
         <Problem>
-          This PDF could not be turned into a lesson:{" "}
-          {c.error ?? "unknown reason"}.
+          This PDF could not be turned into a lesson: {c.error ?? "unknown reason"}.
         </Problem>
         <p>
-          Scanned pages are read too, if they are straight, sharp and in print.
-          Try a better scan, or the original file.
+          Scanned pages are read too, if they are straight, sharp and in print. Try a better scan,
+          or the original file.
         </p>
         <div className="row">
           <Link to="/" className="button">
             Upload another PDF
           </Link>
-          <button
-            type="button"
-            className="quiet"
-            disabled={busy}
-            onClick={() => void remove()}
-          >
+          <button type="button" className="quiet" disabled={busy} onClick={() => void remove()}>
             Delete this one
           </button>
         </div>
@@ -205,26 +174,15 @@ export function LessonPage({
       <header>
         <h1>{c.title}</h1>
         {state?.mastery != null && (
-          <Mastery
-            value={state.mastery}
-            label={`${levelName(level)} in this lesson`}
-          />
+          <Mastery value={state.mastery} label={`${levelName(level)} in this lesson`} />
         )}
       </header>
-      <LevelSteps
-        courseId={courseId}
-        level={level}
-        progress={progress.data}
-        preview={preview}
-      />
+      <LevelSteps courseId={courseId} level={level} progress={progress.data} preview={preview} />
 
       {lesson.error && !data ? (
         lesson.error instanceof ApiError && lesson.error.status === 403 ? (
           <div className="failure">
-            <p>
-              This level is still locked. Master the level before it with its
-              quiz.
-            </p>
+            <p>This level is still locked. Master the level before it with its quiz.</p>
           </div>
         ) : (
           <Failure error={lesson.error} retry={lesson.reload} />
@@ -256,21 +214,11 @@ export function LessonPage({
           </nav>
           {!format ? (
             <article>
-              <Waiting>
-                Writing this section for you, this takes a few seconds
-              </Waiting>
+              <Waiting>Writing this section for you, this takes a few seconds</Waiting>
             </article>
           ) : (
-            <article
-              style={
-                { "--band": intelligence(format.intelligence).color } as never
-              }
-            >
-              <div
-                className="tabs"
-                role="group"
-                aria-label="Ways to learn this section"
-              >
+            <article style={{ "--band": intelligence(format.intelligence).color } as never}>
+              <div className="tabs" role="group" aria-label="Ways to learn this section">
                 {formats.map((f) => {
                   const kind = intelligence(f.intelligence);
                   return (
@@ -286,30 +234,20 @@ export function LessonPage({
                   );
                 })}
               </div>
-              <div
-                className="page"
-                key={`${section.ord} ${format.intelligence} ${level}`}
-              >
+              <div className="page" key={`${section.ord} ${format.intelligence} ${level}`}>
+                <p className="eyebrow">{intelligence(format.intelligence).gardner}</p>
                 <h2>{format.title}</h2>
                 <Blocks blocks={format.blocks} />
               </div>
               <div className="row ends">
                 {next ? (
-                  <button
-                    type="button"
-                    className="quiet"
-                    onClick={() => open(next.ord)}
-                  >
-                    Next:{" "}
-                    {next.heading ?? pages(next.page_start, next.page_end)}
+                  <button type="button" className="quiet" onClick={() => open(next.ord)}>
+                    Next: {next.heading ?? pages(next.page_start, next.page_end)}
                   </button>
                 ) : (
                   <span />
                 )}
-                <Link
-                  to={`/lesson/${courseId}/quiz/${level}`}
-                  className="button"
-                >
+                <Link to={`/lesson/${courseId}/quiz/${level}`} className="button">
                   Take the {levelName(level)} quiz
                 </Link>
               </div>

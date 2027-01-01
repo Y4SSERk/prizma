@@ -54,7 +54,7 @@ export function UploadForm({ classes, classId }: { classes: Classroom[]; classId
           onChange={(event) => setFile(event.target.files?.[0])}
         />
         <strong>{file ? file.name : "Choose a course PDF"}</strong>
-        <span>Up to 20 MB and 80 pages, with selectable text</span>
+        <span>Typed or scanned, up to 20 MB and 80 pages</span>
       </label>
       {classId && <input type="hidden" name="class_id" value={classId} />}
       {!classId && taught.length > 0 && (

@@ -179,7 +179,7 @@ export function ClassPage({ id }: { id: string }) {
               <>
                 <p className="note">
                   The average of {profile.profiles} of {students(profile.members)}. Lessons you share
-                  are written for the three widest bands.
+                  are written for the three thickest rays.
                 </p>
                 <Spectrum scores={profile.scores} />
               </>

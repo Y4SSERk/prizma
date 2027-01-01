@@ -8,9 +8,9 @@ import type { Block } from "./types";
 // Mermaid gives each branch of a mind map a loud hue of its own: keep them all quiet.
 const MIND_MAP = Object.fromEntries(
   Array.from({ length: 12 }, (_, i) => [
-    [`cScale${i}`, "#e3e9f8"],
-    [`cScaleLabel${i}`, "#20235a"],
-    [`cScaleInv${i}`, "#7f8bc4"],
+    [`cScale${i}`, "#f3e3d9"],
+    [`cScaleLabel${i}`, "#1e1d1b"],
+    [`cScaleInv${i}`, "#c8643f"],
   ]).flat(),
 );
 
@@ -31,12 +31,12 @@ function Diagram({ code }: { code: string }) {
           suppressErrorRendering: true,
           theme: "base",
           themeVariables: {
-            fontFamily: "Atkinson Hyperlegible Next Variable, sans-serif",
-            fontSize: "16px",
-            primaryColor: "#e3e9f8",
-            primaryTextColor: "#20235a",
-            primaryBorderColor: "#7f8bc4",
-            lineColor: "#5b64a0",
+            fontFamily: "Inter Variable, sans-serif",
+            fontSize: "15px",
+            primaryColor: "#f3e3d9",
+            primaryTextColor: "#1e1d1b",
+            primaryBorderColor: "#c8643f",
+            lineColor: "#7a766d",
             ...MIND_MAP,
           },
         });
