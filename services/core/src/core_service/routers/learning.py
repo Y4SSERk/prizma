@@ -134,15 +134,24 @@ async def _priors(session: AsyncSession, quiz: Quiz, user_id: uuid.UUID) -> dict
 async def _save_mastery(
     session: AsyncSession, user: User, quiz: Quiz, results: list[ConceptResult], now: datetime
 ) -> None:
+    found = await session.scalars(
+        select(Mastery).where(
+            Mastery.user_id == user.id,
+            Mastery.dikw_level == quiz.level,
+            Mastery.concept_id.in_([r.concept_id for r in results]),
+        )
+    )
+    rows = {row.concept_id: row for row in found}
+    # The last prediction was "will the next answer be right?": now we know.
+    outcomes = [
+        {"prediction_id": row.prediction_id, "label": str(int(r.first_answer_correct))}
+        for r in results
+        if (row := rows.get(r.concept_id)) is not None and row.prediction_id is not None
+    ]
+    if outcomes:
+        await session.execute(insert(PredictionOutcome).on_conflict_do_nothing(), outcomes)
     for r in results:
-        row = await session.get(Mastery, (user.id, r.concept_id, quiz.level))
-        if row is not None and row.prediction_id is not None:
-            # The last prediction was "will the next answer be right?": now we know.
-            await session.execute(
-                insert(PredictionOutcome)
-                .values(prediction_id=row.prediction_id, label=str(int(r.first_answer_correct)))
-                .on_conflict_do_nothing()
-            )
+        row = rows.get(r.concept_id)
         if row is None:
             row = Mastery(
                 user_id=user.id,
@@ -189,21 +198,24 @@ async def record_answers(
     graded, results = state["graded"], state["concepts"]
 
     submission_id = uuid.uuid4()
-    for g in graded:  # one by one: seq must follow the order of the questions
-        session.add(
-            Attempt(
-                user_id=user.id,
-                submission_id=submission_id,
-                course_id=quiz.course_id,
-                quiz_id=quiz.id,
-                question_id=g.question.id,
-                concept_id=g.question.concept_id,
-                dikw_level=quiz.level,
-                choice=g.choice,
-                correct=g.correct,
-            )
-        )
-        await session.flush()
+    # One statement; sorted RETURNING makes seq follow the order of the questions.
+    await session.execute(
+        insert(Attempt).returning(Attempt.seq, sort_by_parameter_order=True),
+        [
+            {
+                "user_id": user.id,
+                "submission_id": submission_id,
+                "course_id": quiz.course_id,
+                "quiz_id": quiz.id,
+                "question_id": g.question.id,
+                "concept_id": g.question.concept_id,
+                "dikw_level": quiz.level,
+                "choice": g.choice,
+                "correct": g.correct,
+            }
+            for g in graded
+        ],
+    )
     await _save_mastery(session, user, quiz, results, datetime.now(UTC))
 
     level_mastery = float(

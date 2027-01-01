@@ -217,3 +217,14 @@ async def test_teacher_previews_every_level_of_a_class_course(client, api, servi
     _, student = await api.user()
     await client.post("/classes/join", json={"code": room["join_code"]}, headers=student)
     assert (await submit(client, student, quiz)).status_code == 403
+
+
+async def test_attempts_keep_the_order_of_the_questions(client, learner, services, session):
+    """Knowledge tracing replays them by ``seq``."""
+    user, auth = learner
+    concepts = {str(uuid.uuid4()): f"c{n}" for n in range(4)}
+    quiz = services.add_quiz(user["id"], concepts=concepts, per_concept=5)
+    assert (await submit(client, auth, quiz)).status_code == 201
+    stored = select(Attempt.question_id).where(Attempt.user_id == uuid.UUID(user["id"]))
+    asked = [uuid.UUID(q["id"]) for q in quiz["questions"]]
+    assert list(await session.scalars(stored.order_by(Attempt.seq))) == asked
