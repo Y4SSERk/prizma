@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from content_service import jobqueue, metrics
 from content_service.cache import Cache, DbCache, cache_owner
+from content_service.changes import announce, current_course
 from content_service.config import ContentSettings, get_settings
 from content_service.db import make_engine, make_sessionmaker
 from content_service.erase import erase_leftovers
@@ -32,10 +33,12 @@ from content_service.pipeline.graph import build_graph
 from content_service.pipeline.llm import LLMClient, LLMEndpoint
 from content_service.pipeline.pdf import PdfRejected
 from content_service.processing import (
+    EXPLAIN_KIND,
     GENERATE_KIND,
     JOB_KIND,
     QUIZ_KIND,
     RetryLater,
+    explain_concept,
     generate_formats,
     process_course,
     process_quiz,
@@ -90,6 +93,13 @@ def build_inference(settings: ContentSettings, client: httpx.AsyncClient) -> Inf
 MAX_DEFERRALS = 48  # a generate job waiting on the LLM quota gives up after this many waits
 
 
+def _course_of(job: Job) -> uuid.UUID | None:
+    try:
+        return uuid.UUID(job.payload["course_id"])
+    except (KeyError, ValueError, TypeError):
+        return None
+
+
 class Worker:
     def __init__(
         self,
@@ -126,12 +136,17 @@ class Worker:
             return False
         self.running.add(job.id)
         owner = cache_owner.set(job.owner_id)
+        course = current_course.set(_course_of(job))
         start = time.perf_counter()
         try:
             await self.handle(job)
+            async with self.sessionmaker() as session:  # done, failed or put off: the page says so
+                await announce(session)
+                await session.commit()
         finally:
             metrics.JOB_SECONDS.labels(job.kind).observe(time.perf_counter() - start)
             cache_owner.reset(owner)
+            current_course.reset(course)
             self.running.discard(job.id)
         return True
 
@@ -168,16 +183,22 @@ class Worker:
                 self.inference,
                 uuid.UUID(exam) if exam else None,
             )
+        if job.kind == EXPLAIN_KIND and self.generator is not None:
+            return await explain_concept(
+                self.sessionmaker,
+                self.generator,
+                course_id,
+                uuid.UUID(job.payload["concept_id"]),
+                job.payload["level"],
+                job.payload["intelligence"],
+            )
         raise PdfRejected(f"unknown job kind {job.kind!r}")
 
     async def handle(self, job: Job) -> None:
         log.info(
             "job started", extra={"job_id": str(job.id), "kind": job.kind, "attempt": job.attempts}
         )
-        try:
-            course_id = uuid.UUID(job.payload["course_id"])
-        except (KeyError, ValueError, TypeError):
-            course_id = None
+        course_id = _course_of(job)
         try:
             if course_id is None:
                 raise PdfRejected("job payload has no valid course_id")

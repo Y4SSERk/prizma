@@ -1070,6 +1070,14 @@ dl.dialogue {
   font-weight: 500;
   font-size: 0.85rem;
 }
+.concepts li > a {
+  grid-column: 1 / -1;
+  justify-self: start;
+  font-size: 0.9rem;
+}
+.explain {
+  max-width: 48rem;
+}
 .concepts .advance {
   color: var(--teal-ink);
 }

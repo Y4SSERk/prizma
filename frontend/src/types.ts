@@ -47,6 +47,7 @@ export interface LevelLesson {
   ready_sections: number;
   total_sections: number;
   sections: SectionLevel[];
+  waits_until: string | null; // the free AI limit is used up until then
 }
 export interface Chunk {
   ord: number;
@@ -64,6 +65,7 @@ export interface Question {
 export interface Quiz {
   status: "ready" | "generating" | "failed";
   quiz_id: string | null;
+  waits_until: string | null;
   questions: Question[];
 }
 export interface ConceptMastery {
@@ -142,6 +144,15 @@ export interface ClassMastery {
     mastered: Level[];
     weakest: string | null;
   }[];
+}
+export interface Explanation {
+  status: "ready" | "generating" | "failed";
+  concept: string;
+  level: Level;
+  intelligence: string;
+  ways: number;
+  format: Format | null;
+  waits_until: string | null;
 }
 export interface Exam {
   id: string;

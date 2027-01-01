@@ -22,6 +22,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from content_service import jobqueue, metrics
 from content_service.annotate import annotate_course
 from content_service.cache import Cache
+from content_service.changes import announce
 from content_service.inference import InferenceClient
 from content_service.models import (
     Chunk,
@@ -50,6 +51,8 @@ log = logging.getLogger(__name__)
 JOB_KIND = "process_course"
 GENERATE_KIND = "generate_formats"
 QUIZ_KIND = "generate_quiz"
+EXPLAIN_KIND = "explain_concept"
+MAX_PASSAGES = 3  # of the PDF, given to explain one concept
 UPLOAD_LEVELS = ["data", "information"]
 PROMPT_CONCEPTS = 20
 MAX_SEEN = 36  # earlier questions an exam must not repeat: three quizzes of twelve
@@ -101,6 +104,7 @@ async def set_course_status(
     await session.execute(
         update(Course).where(Course.id == course_id).values(status=status, error=error)
     )
+    await announce(session, course_id)
     await session.commit()
 
 
@@ -258,6 +262,46 @@ async def load_sections(
         )
     )
     return course, sections, concepts
+
+
+async def load_passages(
+    session: AsyncSession, course_id: uuid.UUID, concept: Concept
+) -> SectionInput:
+    """The section that introduces a concept, cut down to the passages that speak of it."""
+    _, sections, _ = await load_sections(session, course_id)
+    home = next((s for s in sections if concept.first_chunk_ord in s.chunk_ords), sections[0])
+    name = concept.name.casefold()
+    speaking = [
+        (o, text)
+        for o, text in home.chunks
+        if o == concept.first_chunk_ord or name in text.casefold()
+    ]
+    return replace(home, chunks=(speaking or home.chunks)[:MAX_PASSAGES], focus=concept.name)
+
+
+async def explain_concept(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    generator: Any,
+    course_id: uuid.UUID,
+    concept_id: uuid.UUID,
+    level: str,
+    intelligence: str,
+) -> dict[str, Any]:
+    """One concept in one more format (F20). Written at once: a learner is waiting for it."""
+    async with sessionmaker() as session:
+        concept = await session.get(Concept, concept_id)
+        if concept is None:
+            raise LookupError(f"concept {concept_id} not found")
+        passages = await load_passages(session, course_id, concept)
+    result = await generator.ensure_section(
+        replace(passages, urgent=True), [intelligence], [level], [concept.name]
+    )
+    summary = summarize([result])
+    metrics.count_formats({"levels": [level], "intelligences": [intelligence], **summary})
+    log.info("concept explained", extra={"course_id": str(course_id), **summary})
+    if result.missing:
+        raise RetryLater(max(30.0, result.retry_after or 60.0), summary)
+    return summary
 
 
 async def generate_formats(

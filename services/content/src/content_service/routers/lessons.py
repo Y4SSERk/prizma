@@ -27,6 +27,7 @@ from content_service.schemas import (
     LevelProgress,
     SectionLevelOut,
     SectionRef,
+    waits_until,
 )
 
 router = APIRouter(prefix="/lessons", tags=["lessons"])
@@ -193,6 +194,7 @@ async def lesson_level(
         ready_sections=ready,
         total_sections=len(sections),
         job_ids=[j.id for j in jobs],
+        waits_until=waits_until(jobs),
         sections=[
             SectionLevelOut(
                 ord=s.ord,

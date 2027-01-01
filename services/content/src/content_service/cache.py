@@ -20,6 +20,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from content_service.changes import announce
 from content_service.models import AdaptedOutput, LLMCacheEntry
 
 # Whose job is running: cached answers made from their PDF are erased with their account.
@@ -93,6 +94,7 @@ class DbCache:
                 .values([asdict(r) for r in rows])
                 .on_conflict_do_nothing(index_elements=["cache_key"])
             )
+            await announce(session)
             await session.commit()
 
     async def get_response(self, key: str) -> CachedResponse | None:

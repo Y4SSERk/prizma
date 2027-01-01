@@ -170,10 +170,18 @@ class SectionInput:
     token_estimate: int
     text_hash: str
     urgent: bool = False  # a learner is waiting for it: never queue behind the others
+    focus: str = ""  # explain only this concept, from the chunks given (remediation)
 
     @property
     def chunk_ords(self) -> list[int]:
         return [o for o, _ in self.chunks]
+
+
+def focused_key(section: SectionInput, intelligence: str, level: str, version: str) -> str:
+    """A page about one concept is not the section's page: same text, another key. The row keeps
+    the section's hash, so both are erased together."""
+    about = f"{section.text_hash}|{section.focus.casefold()}" if section.focus else None
+    return format_key(about or section.text_hash, intelligence, level, version)
 
 
 def build_sections(chunks: Sequence[ChunkLike]) -> list[SectionInput]:
@@ -350,7 +358,7 @@ class FormatGenerator:
         self.nli = nli
 
     def key(self, section: SectionInput, pair: Pair) -> str:
-        return format_key(section.text_hash, pair[0], pair[1], self.prompts.version)
+        return focused_key(section, *pair, self.prompts.version)
 
     async def ensure_section(
         self,
@@ -495,6 +503,12 @@ class FormatGenerator:
             f'<section_text heading="{heading}">\n{text}\n</section_text>\n\n'
             f"Produce exactly these formats (intelligence, level): {wanted}"
         )
+        if section.focus:
+            user += (
+                f'\n\nThe learner answered questions about "{section.focus}" wrong after reading '
+                "this section. Write only about that concept: what it is, how it works, and how it "
+                "differs from what it is easily confused with, as far as the section says so."
+            )
         if avoid:
             listed = "\n".join(f"- {c[:200]}" for c in avoid[:12])
             user += (

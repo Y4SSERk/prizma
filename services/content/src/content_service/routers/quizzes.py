@@ -22,7 +22,7 @@ from content_service.models import (
     QuizQuestion,
 )
 from content_service.processing import QUIZ_KIND
-from content_service.schemas import QuestionKey, QuestionOut, QuizKey, QuizOut
+from content_service.schemas import QuestionKey, QuestionOut, QuizKey, QuizOut, waits_until
 from prizma_common.apikeys import require_key
 
 router = APIRouter(tags=["quizzes"])
@@ -102,6 +102,7 @@ async def get_quiz(
         )
         await session.commit()
     out.job_id = job.id
+    out.waits_until = waits_until([job])
     return out
 
 

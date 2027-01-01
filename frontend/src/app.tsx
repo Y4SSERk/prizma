@@ -3,6 +3,7 @@ import { api, refresh, setSignedOutHandler, signOut } from "./api";
 import { go, usePath } from "./hooks";
 import { isLevel } from "./learning";
 import { ClassPage, ClassesPage, JoinPage } from "./pages/classes";
+import { ExplainPage } from "./pages/explain";
 import { ExamPage } from "./pages/exam";
 import { HomePage } from "./pages/home";
 import { LessonPage } from "./pages/lesson";
@@ -28,6 +29,9 @@ function Page({ path, user }: { path: string; user: User }) {
   if (root === "lesson" && id) {
     if (part === "quiz" && isLevel(level)) {
       return <QuizPage key={path} courseId={id} level={level} conceptId={concept} />;
+    }
+    if (part === "explain" && isLevel(level) && concept) {
+      return <ExplainPage key={path} courseId={id} level={level} conceptId={concept} />;
     }
     if (part === undefined || isLevel(part)) {
       return <LessonPage courseId={id} level={part ?? "data"} user={user} />;

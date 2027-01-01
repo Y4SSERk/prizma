@@ -255,6 +255,7 @@ def settings() -> ContentSettings:
         database_url=TEST_DATABASE_URL,
         max_upload_bytes=200_000,
         max_pages=10,
+        events_max_seconds=0.3,
         llm_primary_key="",
         llm_fallback_url="",
     )

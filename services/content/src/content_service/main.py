@@ -5,10 +5,11 @@ from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
+from content_service.changes import Changes
 from content_service.config import ContentSettings, get_settings
 from content_service.core_client import CoreClient
 from content_service.db import make_engine, make_sessionmaker
-from content_service.routers import courses, exams, jobs, lessons, ops, quizzes
+from content_service.routers import courses, exams, explain, jobs, lessons, ops, quizzes
 from prizma_common.apikeys import KeyStore
 from prizma_common.auth import JWKSKeyProvider, JWTVerifier
 from prizma_common.http import make_http_client
@@ -42,19 +43,22 @@ def create_app(
                 settings.api_key_max_stale_seconds,
             )
             await app.state.keys.refresh()
+            listen = asyncio.create_task(app.state.changes.listen())
             keep_fresh = asyncio.create_task(
                 app.state.keys.keep_fresh(settings.api_key_refresh_seconds)
             )
             try:
                 yield
             finally:
-                keep_fresh.cancel()
-                with contextlib.suppress(asyncio.CancelledError):
-                    await keep_fresh
+                for task in (keep_fresh, listen):
+                    task.cancel()
+                    with contextlib.suppress(asyncio.CancelledError):
+                        await task
                 await engine.dispose()
 
     app = FastAPI(title="Prizma content-service", version="0.2.0", lifespan=lifespan)
     app.state.settings = settings
+    app.state.changes = Changes(settings.database_url)
     if verifier is not None:
         app.state.jwt_verifier = verifier
     instrument_app(app, settings.service_name)
@@ -62,6 +66,7 @@ def create_app(
         ops.router,
         courses.router,
         lessons.router,
+        explain.router,
         quizzes.router,
         quizzes.internal_router,
         exams.router,

@@ -18,6 +18,7 @@ from fastapi import (
     UploadFile,
     status,
 )
+from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 
 from content_service import jobqueue
@@ -252,3 +253,18 @@ async def list_concepts(course: ReadableCourse, session: SessionDep) -> list[Con
         )
         for c in concepts
     ]
+
+
+@router.get("/{course_id}/events", response_class=StreamingResponse)
+async def course_events(
+    course: ReadableCourse, caller: CallerDep, session: SessionDep, request: Request
+) -> StreamingResponse:
+    """Server-sent events: one ``change`` each time something new can be read in this course."""
+    course_id = course.id
+    await session.close()  # a page may listen for minutes: do not keep a connection for it
+    stream = request.app.state.changes.stream(
+        course_id, caller.id, request.app.state.settings.events_max_seconds
+    )
+    return StreamingResponse(
+        stream, media_type="text/event-stream", headers={"Cache-Control": "no-store"}
+    )

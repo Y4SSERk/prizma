@@ -15,6 +15,7 @@ class ContentSettings(PrizmaSettings):
 
     # Upload limits (spec F05 / section 5).
     max_upload_bytes: int = 20 * 1024 * 1024
+    events_max_seconds: float = 600  # shorter than a token lives: access is checked again
     max_pages: int = 80
 
     # Worker / job queue.

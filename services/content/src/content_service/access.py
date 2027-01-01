@@ -11,7 +11,7 @@ from fastapi import Depends, HTTPException, Request, status
 from content_service.core_client import ClassAccess, ClassProfile, CoreClient, CoreUnavailable
 from content_service.db import SessionDep
 from content_service.models import Course, DikwLevel
-from content_service.pipeline.routing import nearest_group, top_intelligences
+from content_service.pipeline.routing import DEFAULT_PROFILE, nearest_group, top_intelligences
 from prizma_common.auth import CurrentPrincipal, Principal
 
 
@@ -75,6 +75,14 @@ class Caller:
         if len(course.groups) < 2:
             return list(course.top_intelligences)
         return top_intelligences(course.groups[self.group(course, asked)])
+
+    async def scores(self, course: Course) -> list[float]:
+        """The caller's own profile, for what is written for them alone; else their group's."""
+        access = self._access.get(course.class_id) if course.class_id else None
+        own = access.profile if access else await self.my_profile()
+        if own is not None:
+            return own
+        return course.groups[self.group(course)] if course.groups else list(DEFAULT_PROFILE)
 
     async def check_quiz(self, course: Course, level: DikwLevel) -> None:
         """Every level can be read; the quizzes of Knowledge and Wisdom open on mastery (F14).

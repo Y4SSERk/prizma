@@ -4,7 +4,7 @@ import { Blocks } from "../blocks";
 import { go, useAction, useLoad } from "../hooks";
 import { intelligence, levelList, levelName, LEVELS, missingBefore, pages } from "../learning";
 import type { Chunk, Course, Format, Level, LevelLesson, Progress, User } from "../types";
-import { Failure, Link, Mastery, Problem, Waiting } from "../ui";
+import { Failure, Link, Mastery, Problem, Waiting, Writing } from "../ui";
 
 function LevelSteps({
   courseId,
@@ -89,6 +89,7 @@ export function LessonPage({
     `course ${courseId}`,
     (signal) => api.get<Course>(`/content/courses/${courseId}`, signal),
     (c) => (c.status === "queued" || c.status === "processing" ? 1500 : null),
+    `/content/courses/${courseId}/events`,
   );
   const ready = course.data?.status === "ready";
   const lesson = useLoad(
@@ -101,6 +102,7 @@ export function LessonPage({
           )
         : Promise.resolve(undefined),
     (l) => (l?.status === "generating" || l?.status === "pending" ? 2000 : null),
+    `/content/courses/${courseId}/events`,
   );
   const chunks = useLoad(`chunks ${courseId} ${ready}`, (signal) =>
     ready
@@ -226,7 +228,9 @@ export function LessonPage({
           </nav>
           {!format ? (
             <article>
-              <Waiting>Writing this section for you, this takes a few seconds</Waiting>
+              <Writing until={data?.waits_until}>
+                Writing this section for you, this takes a few seconds
+              </Writing>
             </article>
           ) : (
             <article style={{ "--band": intelligence(format.intelligence).color } as never}>

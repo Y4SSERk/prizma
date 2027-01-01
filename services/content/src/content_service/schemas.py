@@ -1,10 +1,11 @@
 import uuid
-from datetime import datetime
+from collections.abc import Sequence
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from content_service.models import DikwLevel
+from content_service.models import DikwLevel, Job, JobStatus
 
 
 class CourseCreated(BaseModel):
@@ -121,6 +122,27 @@ class LevelOut(BaseModel):
     total_sections: int
     job_ids: list[uuid.UUID]  # writing sections around the one asked for
     sections: list[SectionLevelOut]
+    waits_until: datetime | None = None  # the free LLM quota is used up: writing goes on then
+
+
+class ExplanationOut(BaseModel):
+    status: str  # ready, generating or failed
+    course_id: uuid.UUID
+    concept_id: uuid.UUID
+    concept: str
+    level: str
+    intelligence: str
+    ways: int  # how many other formats there are to ask for
+    format: FormatOut | None = None
+    waits_until: datetime | None = None
+
+
+def waits_until(jobs: Sequence[Job]) -> datetime | None:
+    """When the first of these jobs starts again, if all of them were put off."""
+    if not jobs or any(j.status != JobStatus.QUEUED for j in jobs):
+        return None
+    soonest = min(j.run_after for j in jobs)
+    return soonest if soonest > datetime.now(UTC) + timedelta(seconds=10) else None
 
 
 class QuestionOut(BaseModel):
@@ -143,6 +165,7 @@ class QuizOut(BaseModel):
     quiz_id: uuid.UUID | None = None
     job_id: uuid.UUID | None = None
     questions: list[QuestionOut] = []
+    waits_until: datetime | None = None
 
 
 class ConceptRef(BaseModel):
