@@ -14,9 +14,11 @@ from sklearn.linear_model import LogisticRegression
 from inference_service.auth import KeyStore
 from inference_service.config import InferenceSettings
 from inference_service.main import create_app
+from inference_service.monitoring import MonitoringState
 from inference_service.onnx_models import EMBEDDER_VERSION, EMBEDDING_DIM
 from inference_service.prediction_log import PredictionLog
 from inference_service.registry import ModelRegistry
+from prizma_common.kt import FEATURES
 
 LEVELS = ["data", "information", "knowledge", "wisdom"]
 
@@ -41,6 +43,23 @@ def write_bundle(directory: Path, shift: int = 0, **meta) -> Path:
     info = {
         "classes": list(model.classes_),
         "embedder": EMBEDDER_VERSION,
+        "onnx_sha256": hashlib.sha256(onx).hexdigest(),
+    } | meta
+    (directory / "meta.json").write_text(json.dumps(info), encoding="utf-8")
+    return directory
+
+
+def write_kt_bundle(directory: Path, **meta) -> Path:
+    """Mastery grows with the share correct on the concept."""
+    x = np.zeros((40, len(FEATURES)), dtype=np.float32)
+    x[20:, FEATURES.index("skill_rate")] = 1
+    model = LogisticRegression(C=100).fit(x, np.repeat([0, 1], 20))
+    onx = to_onnx(model, x[:1], options={id(model): {"zipmap": False}}).SerializeToString()
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "model.onnx").write_bytes(onx)
+    info = {
+        "classes": ["incorrect", "correct"],
+        "features": list(FEATURES),
         "onnx_sha256": hashlib.sha256(onx).hexdigest(),
     } | meta
     (directory / "meta.json").write_text(json.dumps(info), encoding="utf-8")
@@ -98,6 +117,11 @@ def bundle():
 
 
 @pytest.fixture
+def kt_bundle():
+    return write_kt_bundle
+
+
+@pytest.fixture
 def axis():
     return vector
 
@@ -113,6 +137,7 @@ async def app(core, tmp_path):
     app = create_app(InferenceSettings(_env_file=None, env="test", data_dir=tmp_path))
     core.add("reader", "predict:read")
     core.add("admin", "models:admin")
+    core.add("operator", "models:admin", "predict:read")
     app.state.keys = KeyStore(core.client(), "http://core", core.own_key)
     await app.state.keys.refresh()
     app.state.embedder = FakeEmbedder()
@@ -122,6 +147,10 @@ async def app(core, tmp_path):
     write_bundle(tmp_path / "models" / "dikw" / "3")
     (tmp_path / "models" / "dikw" / "current").write_text("3")
     assert app.state.registry.load_cached("dikw")
+    write_kt_bundle(tmp_path / "models" / "kt" / "7")
+    (tmp_path / "models" / "kt" / "current").write_text("7")
+    assert app.state.registry.load_cached("kt")
+    app.state.monitoring = MonitoringState(tmp_path / "monitoring.json")
     yield app
     app.state.prediction_log.close()
 

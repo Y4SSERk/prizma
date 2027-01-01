@@ -22,6 +22,8 @@ class InferenceSettings(PrizmaSettings):
     # If core stays unreachable this long, stop trusting the last list (revocations unknown).
     api_key_max_stale_seconds: float = 900.0
 
+    prediction_log_days: float = 60.0  # older predictions are deleted
+
     # MLflow registry (ml profile, usually off): empty disables polling.
     mlflow_url: str = ""
     model_refresh_seconds: float = 30.0

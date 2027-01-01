@@ -20,6 +20,8 @@ LABELS_SCHEMA = pa.DataFrameSchema(
         "label": pa.Column(str, pa.Check.isin(LEVELS)),
         "suggested": pa.Column(str, pa.Check.isin(LEVELS), nullable=True),
         "blind": pa.Column(bool),  # labelled before seeing the LLM's suggestion
+        # llm: an accepted suggestion that no person has confirmed.
+        "source": pa.Column(str, pa.Check.isin(["human", "llm"])),
     },
     strict=True,
 )

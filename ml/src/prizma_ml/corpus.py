@@ -17,7 +17,7 @@ from content_service.pipeline.pdf import extract_pages
 from prizma_ml.paths import CHUNKS, CORPUS, MANIFEST, params, write_rows
 from prizma_ml.schemas import CHUNKS_SCHEMA
 
-MAX_PAGES = 400  # training texts may be longer than a user upload
+MAX_PAGES = 600  # training texts may be longer than a user upload
 
 
 def manifest() -> list[dict]:

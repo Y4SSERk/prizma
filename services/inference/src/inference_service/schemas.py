@@ -1,14 +1,16 @@
-from typing import Annotated, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from inference_service.onnx_models import EMBEDDING_DIM
+from prizma_common.kt import FEATURES
 
 MAX_ITEMS = 64
 Text = Annotated[str, Field(min_length=1, max_length=8000)]
 Finite = Annotated[float, Field(allow_inf_nan=False)]
 Vector = Annotated[list[Finite], Field(min_length=EMBEDDING_DIM, max_length=EMBEDDING_DIM)]
 Level = Literal["data", "information", "knowledge", "wisdom"]
+ModelName = Literal["dikw", "kt"]
 
 
 class _In(BaseModel):
@@ -66,6 +68,65 @@ class NliPrediction(BaseModel):
 class NliOut(BaseModel):
     model_version: str
     predictions: list[NliPrediction]
+
+
+class MasteryIn(_In):
+    """One feature vector per concept, in the order of ``prizma_common.kt.FEATURES``."""
+
+    items: list[
+        Annotated[list[Finite], Field(min_length=len(FEATURES), max_length=len(FEATURES))]
+    ] = Field(min_length=1, max_length=MAX_ITEMS)
+
+
+class MasteryPrediction(BaseModel):
+    id: str
+    p: float
+
+
+class MasteryOut(BaseModel):
+    model_version: str
+    predictions: list[MasteryPrediction]
+
+
+class LoggedPrediction(BaseModel):
+    id: str
+    ts: float
+    model_version: str
+    features: dict[str, Any]
+    prediction: dict[str, Any]
+    label: str | None
+
+
+class PredictionLabel(_In):
+    id: str = Field(pattern=r"^[0-9a-f]{32}$")
+    label: str = Field(min_length=1, max_length=32)
+
+
+class LabelsIn(_In):
+    labels: list[PredictionLabel] = Field(min_length=1, max_length=5000)
+
+
+class LabelsOut(BaseModel):
+    updated: int
+
+
+class DriftScore(_In):
+    model: ModelName
+    feature: str = Field(min_length=1, max_length=64)
+    score: Finite
+
+
+class DelayedMetric(_In):
+    model: ModelName
+    metric: str = Field(min_length=1, max_length=64)
+    value: Finite
+
+
+class MonitoringIn(_In):
+    """The last monitoring run; it replaces the previous one."""
+
+    drift: list[DriftScore] = Field(default=[], max_length=200)
+    delayed: list[DelayedMetric] = Field(default=[], max_length=50)
 
 
 class ReloadOut(BaseModel):

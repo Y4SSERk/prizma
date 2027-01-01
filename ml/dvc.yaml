@@ -17,3 +17,19 @@ stages:
     metrics:
       - metrics.json:
           cache: false
+  kt_dataset:
+    cmd: python -m prizma_ml.kt dataset
+    deps:
+      - data/assistments2009.csv
+      - src/prizma_ml/kt.py
+      - ../libs/prizma-common/src/prizma_common/kt.py
+    params: [seed]
+    outs: [build/kt.npz]
+  kt_train:
+    cmd: python -m prizma_ml.kt train
+    deps: [build/kt.npz, src/prizma_ml/kt.py]
+    params: [seed, kt]
+    outs: [build/kt_bundle]
+    metrics:
+      - metrics_kt.json:
+          cache: false

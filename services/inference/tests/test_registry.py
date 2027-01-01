@@ -90,5 +90,11 @@ def test_bundle_for_another_embedder_is_refused(tmp_path, bundle):
         TabularModel.load("dikw", "1", bundle(tmp_path / "b", embedder="other"))
 
 
+def test_bundle_with_other_features_is_refused(tmp_path, kt_bundle):
+    TabularModel.load("kt", "1", kt_bundle(tmp_path / "ok"))
+    with pytest.raises(BundleError, match="feature list"):
+        TabularModel.load("kt", "1", kt_bundle(tmp_path / "b", features=["age"]))
+
+
 def test_no_local_copy(registry):
     assert not registry.load_cached("dikw")

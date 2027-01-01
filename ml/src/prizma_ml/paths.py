@@ -18,6 +18,11 @@ DATASET = BUILD / "dataset.jsonl"
 BUNDLE = BUILD / "bundle"
 METRICS = ROOT / "metrics.json"
 
+KT_RAW = ROOT / "data" / "assistments2009.csv"  # fetched, never in Git
+KT_DATASET = BUILD / "kt.npz"
+KT_BUNDLE = BUILD / "kt_bundle"
+KT_METRICS = ROOT / "metrics_kt.json"
+
 
 def params() -> dict:
     return yaml.safe_load((ROOT / "params.yaml").read_text(encoding="utf-8"))

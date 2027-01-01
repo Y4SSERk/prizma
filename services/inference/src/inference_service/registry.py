@@ -1,10 +1,11 @@
-"""The promoted DIKW tagger: load ``@champion`` from MLflow, keep a local copy.
+"""The promoted models (DIKW tagger, knowledge tracing): load ``@champion`` from MLflow.
 
 MLflow runs only in the ``ml`` profile, so every champion is copied to the data volume and served
 from there while MLflow is off. A plain httpx client covers the calls needed; the mlflow package
 would add its weight to the image for that.
 
-A bundle is ``model.onnx`` (input ``embedding`` [n, 384]) + ``meta.json`` (classes, sha256).
+A bundle is ``model.onnx`` + ``meta.json`` (classes, sha256 and what the input must be: the
+embedder for DIKW, the feature list for knowledge tracing).
 """
 
 import asyncio
@@ -12,6 +13,7 @@ import hashlib
 import json
 import logging
 import shutil
+from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -20,6 +22,7 @@ import numpy as np
 import onnxruntime as ort
 
 from inference_service.onnx_models import EMBEDDER_VERSION, EMBEDDING_DIM, make_session
+from prizma_common.kt import FEATURES
 
 log = logging.getLogger(__name__)
 
@@ -46,10 +49,16 @@ class TabularModel:
             onnx_file = directory / "model.onnx"
             if hashlib.sha256(onnx_file.read_bytes()).hexdigest() != meta["onnx_sha256"]:
                 raise BundleError("model.onnx does not match its recorded sha256")
-            if meta["embedder"] != EMBEDDER_VERSION:
+            if "features" in meta:
+                if tuple(meta["features"]) != FEATURES:
+                    raise BundleError("trained on a different feature list")
+                width = len(FEATURES)
+            elif meta["embedder"] == EMBEDDER_VERSION:
+                width = EMBEDDING_DIM
+            else:
                 raise BundleError(f"trained on embedder {meta['embedder']}, not {EMBEDDER_VERSION}")
             model = cls(name, version, tuple(meta["classes"]), make_session(onnx_file, 1))
-            probs = model.predict(np.zeros((1, EMBEDDING_DIM), dtype=np.float32))
+            probs = model.predict(np.zeros((1, width), dtype=np.float32))
         except BundleError:
             raise
         except Exception as exc:  # a broken artifact must never take the service down
@@ -58,9 +67,9 @@ class TabularModel:
             raise BundleError(f"model returns {probs.shape}, expected {len(model.classes)} classes")
         return model
 
-    def predict(self, embeddings: np.ndarray) -> np.ndarray:
+    def predict(self, x: np.ndarray) -> np.ndarray:
         name = self.session.get_inputs()[0].name
-        return self.session.run(["probabilities"], {name: embeddings.astype(np.float32)})[0]
+        return self.session.run(["probabilities"], {name: x.astype(np.float32)})[0]
 
 
 class ModelRegistry:
@@ -106,6 +115,9 @@ class ModelRegistry:
         await asyncio.to_thread(self._point_to, name, version)
         log.info("model switched", extra={"model": name, "version": version})
         return True
+
+    async def refresh_all(self, names: Sequence[str]) -> bool:
+        return any(await asyncio.gather(*(self.refresh(n) for n in names)))
 
     async def _champion(self, name: str) -> tuple[str | None, str]:
         resp = await self.client.get(

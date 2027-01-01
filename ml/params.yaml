@@ -8,6 +8,11 @@ split:                 # grouped by PDF, so test texts come from books never see
   test: 0.15
 train:
   c_grid: [0.1, 0.3, 1.0, 3.0, 10.0]
+kt:
+  max_trees: 600
+  learning_rate: 0.05
+  num_leaves: 31
+  min_child_samples: 200
 gates:
   min_gain_over_baseline: 0.02
   max_p95_ms: 100

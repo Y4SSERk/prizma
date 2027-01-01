@@ -10,10 +10,11 @@ from fastapi.responses import JSONResponse
 
 from inference_service.auth import KeyStore
 from inference_service.config import InferenceSettings
+from inference_service.monitoring import MonitoringState
 from inference_service.onnx_models import Embedder, NliModel
 from inference_service.prediction_log import PredictionLog
 from inference_service.registry import ModelRegistry
-from inference_service.routes import DIKW, admin_router, router
+from inference_service.routes import MODELS, admin_router, router
 from prizma_common.http import make_http_client
 from prizma_common.logging import configure_logging
 from prizma_common.metrics import instrument_app
@@ -61,17 +62,30 @@ def create_app(settings: InferenceSettings | None = None) -> FastAPI:
             state.registry = ModelRegistry(
                 client, settings.mlflow_url, settings.data_dir / "models"
             )
-            state.registry.load_cached(DIKW)
-            await asyncio.gather(state.keys.refresh(), state.registry.refresh(DIKW))
+            for name in MODELS:
+                state.registry.load_cached(name)
+            await asyncio.gather(state.keys.refresh(), state.registry.refresh_all(MODELS))
             threads = settings.onnx_threads
             state.embedder = await asyncio.to_thread(
                 Embedder, settings.pretrained_dir / "embedder", threads
             )
             state.nli = await asyncio.to_thread(NliModel, settings.pretrained_dir / "nli", threads)
+            state.monitoring = MonitoringState(settings.data_dir / "monitoring.json")
+            await asyncio.to_thread(state.prediction_log.prune, settings.prediction_log_days)
             tasks = [
+                asyncio.create_task(
+                    _every(
+                        86400,
+                        lambda: asyncio.to_thread(
+                            state.prediction_log.prune, settings.prediction_log_days
+                        ),
+                    )
+                ),
                 asyncio.create_task(_refresh_keys(state.keys, settings.api_key_refresh_seconds)),
                 asyncio.create_task(
-                    _every(settings.model_refresh_seconds, lambda: state.registry.refresh(DIKW))
+                    _every(
+                        settings.model_refresh_seconds, lambda: state.registry.refresh_all(MODELS)
+                    )
                 ),
             ]
             try:
@@ -84,7 +98,7 @@ def create_app(settings: InferenceSettings | None = None) -> FastAPI:
                 state.prediction_log.close()
 
     app = FastAPI(title="Prizma inference-service", version="0.2.0", lifespan=lifespan)
-    for name in ("embedder", "nli", "prediction_log", "registry"):
+    for name in ("embedder", "nli", "prediction_log", "registry", "monitoring"):
         setattr(app.state, name, None)
     app.add_exception_handler(RequestValidationError, _validation_error)
     instrument_app(app, settings.service_name)

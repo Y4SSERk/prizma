@@ -74,6 +74,7 @@ def workspace(tmp_path, monkeypatch):
             "label": [t.split()[0] for t in chunks["text"]],
             "suggested": None,
             "blind": False,
+            "source": "human",
         }
     ).to_csv(where["LABELS"], index=False)
     return where
@@ -116,6 +117,7 @@ def test_test_split_is_frozen_when_pdfs_are_added(workspace):
             "label": [t.split()[0] for t in more["text"]],
             "suggested": None,
             "blind": False,
+            "source": "human",
         }
     ).to_csv(workspace["LABELS"], index=False)
     df = dataset.build()
@@ -141,7 +143,13 @@ def test_schemas_stop_bad_data():
     with pytest.raises(pandera.errors.SchemaError):
         CHUNKS_SCHEMA.validate(pd.concat([good, good]))  # duplicate chunks
     labels = pd.DataFrame(
-        {"chunk_hash": [sha("a")], "label": ["opinion"], "suggested": [None], "blind": [False]}
+        {
+            "chunk_hash": [sha("a")],
+            "label": ["opinion"],
+            "suggested": [None],
+            "blind": [False],
+            "source": ["llm"],
+        }
     )
     with pytest.raises(pandera.errors.SchemaError):
         LABELS_SCHEMA.validate(labels)

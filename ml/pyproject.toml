@@ -8,13 +8,19 @@ dependencies = [
     "content-service",
     "inference-service",
     "dvc>=3.60",
+    "lightgbm>=4.5",  # knowledge tracing (spec section 7)
     "mlflow-skinny>=3.10",  # client only; the server image has the full package
     "pandas>=2.2",
     "pandera[pandas]>=0.24",
     "pyyaml>=6",
     "scikit-learn>=1.6",
+    "onnxmltools>=1.13",  # LightGBM -> ONNX, so the inference image needs no LightGBM
     "skl2onnx>=1.18",
 ]
+
+[project.optional-dependencies]
+# Drift report (spec section 8): only in the Airflow image and on demand, it is a large package.
+monitoring = ["evidently>=0.7"]
 
 [tool.uv.sources]
 content-service = { workspace = true }

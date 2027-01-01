@@ -52,6 +52,20 @@ def test_answers_are_saved_changed_skipped_and_resumed(session):
         session.answer("nope", "data")
 
 
+def test_accepted_suggestions_stay_marked_until_a_person_answers(session):
+    first, second = (i["id"] for i in session.state()["items"][:2])
+    session.answer(first, "wisdom")
+    assert session.accept_suggestions() == 59
+    saved = LABELS_SCHEMA.validate(pd.read_csv(session.path)).set_index("chunk_hash")
+    assert saved.loc[first, ["label", "source"]].tolist() == ["wisdom", "human"]
+    assert saved.loc[second, ["label", "source"]].tolist() == ["data", "llm"]
+    assert saved["blind"].sum() == 1  # an accepted suggestion is not a blind human label
+    again = label.Session(chunks(), {}, session.path, seed=1)
+    assert again.state()["items"][1]["label"] is None  # still to be confirmed on the page
+    again.answer(second, "data")
+    assert pd.read_csv(session.path).set_index("chunk_hash").loc[second, "source"] == "human"
+
+
 def test_server_saves_and_refuses_other_sites(session):
     server = ThreadingHTTPServer(("127.0.0.1", 0), None)
     port = server.server_address[1]
