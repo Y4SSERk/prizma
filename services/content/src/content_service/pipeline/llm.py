@@ -11,11 +11,14 @@ next endpoint; when none is left, ``LLMUnavailable.retry_after`` tells the calle
 """
 
 import asyncio
+import contextlib
+import heapq
+import itertools
 import json
 import logging
 import re
 import time
-from collections.abc import Callable
+from collections.abc import AsyncIterator, Callable
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from typing import Any, TypeVar
@@ -142,6 +145,45 @@ class RateState:
             )
 
 
+class Turns:
+    """One call at a time for the local model, which uses the whole CPU; the lowest rank first."""
+
+    GRACE = 5.0  # seconds: a call takes minutes, so see first whether a more urgent one comes
+
+    def __init__(self, sleep: Callable[[float], Any] = asyncio.sleep) -> None:
+        self.sleep = sleep
+        self.busy = False
+        self.queue: list[tuple[int, int, asyncio.Future[None]]] = []
+        self.count = itertools.count()
+
+    @contextlib.asynccontextmanager
+    async def turn(self, rank: int) -> AsyncIterator[None]:
+        if rank > 0 and not self.busy:
+            await self.sleep(self.GRACE)
+        if self.busy:
+            mine: asyncio.Future[None] = asyncio.get_running_loop().create_future()
+            heapq.heappush(self.queue, (rank, next(self.count), mine))
+            try:
+                await mine
+            except asyncio.CancelledError:
+                if mine.done() and not mine.cancelled():  # the turn came at the same moment
+                    self._next()
+                raise
+        self.busy = True
+        try:
+            yield
+        finally:
+            self._next()
+
+    def _next(self) -> None:
+        while self.queue:
+            _, _, waiting = heapq.heappop(self.queue)
+            if not waiting.done():
+                waiting.set_result(None)  # still busy: nobody can slip in between
+                return
+        self.busy = False
+
+
 class LLMClient:
     def __init__(
         self,
@@ -155,8 +197,13 @@ class LLMClient:
         self.client = client
         self.clock = clock
         self.sleep = sleep
+        self.local = Turns(sleep)
         self.waiting = 0  # calls a learner is waiting for, themselves waiting for a rate window
         self.rates: dict[str, RateState] = {e.name: RateState() for e in endpoints}
+
+    def can_reach(self, names: set[str]) -> bool:
+        """Whether any of these endpoints is configured at all."""
+        return any(e.usable for e in self.endpoints if e.name in names)
 
     async def structured(
         self,
@@ -170,6 +217,7 @@ class LLMClient:
         only: set[str] | None = None,
         max_wait: float = DEFAULT_MAX_WAIT,
         prefer: str | None = None,
+        rank: int = 0,
     ) -> tuple[T, LLMCall]:
         """Return the first endpoint's schema-valid answer; ``parse`` validates (and may raise).
 
@@ -177,6 +225,7 @@ class LLMClient:
         one that would make the caller wait. ``only`` restricts the chain to the named endpoints;
         ``max_wait`` is how long to wait for a rate window on one endpoint before moving to the
         next. ``prefer`` names the endpoint to try first (the cheap model for quizzes).
+        ``rank``: who goes first on the local model, 0 for what someone waits for.
         """
 
         def needed(endpoint: LLMEndpoint) -> int:
@@ -200,16 +249,18 @@ class LLMClient:
                 errors.append(f"{endpoint.name}: not configured")
                 continue
             try:
-                raw, call = await self._call(
-                    endpoint,
-                    system,
-                    user,
-                    schema_name,
-                    schema,
-                    max_tokens,
-                    max_wait,
-                    needed(endpoint),
-                )
+                hosted = endpoint.requires_key
+                async with contextlib.nullcontext() if hosted else self.local.turn(rank):
+                    raw, call = await self._call(
+                        endpoint,
+                        system,
+                        user,
+                        schema_name,
+                        schema,
+                        max_tokens,
+                        max_wait,
+                        needed(endpoint),
+                    )
                 return parse(raw), call
             # ValueError covers bad JSON and pydantic ValidationError from ``parse``.
             except (

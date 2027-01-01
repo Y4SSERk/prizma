@@ -10,7 +10,7 @@ from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import select, update
+from sqlalchemy import select, true, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from content_service.models import Job, JobStatus
@@ -41,11 +41,16 @@ def enqueue(
     return job
 
 
-async def claim(session: AsyncSession, worker_id: str) -> Job | None:
-    """Atomically take the oldest runnable job; concurrent workers never get the same one."""
+async def claim(session: AsyncSession, worker_id: str, kind: str | None = None) -> Job | None:
+    """Atomically take the oldest runnable job (of one kind); concurrent workers never get the
+    same one."""
     candidate = (
         select(Job.id)
-        .where(Job.status == JobStatus.QUEUED, Job.run_after <= _now())
+        .where(
+            Job.status == JobStatus.QUEUED,
+            Job.run_after <= _now(),
+            true() if kind is None else Job.kind == kind,
+        )
         .order_by(Job.run_after, Job.created_at)
         .limit(1)
         .with_for_update(skip_locked=True)
@@ -66,14 +71,18 @@ async def claim(session: AsyncSession, worker_id: str) -> Job | None:
     return job
 
 
-async def renew(session: AsyncSession, job_ids: Collection[uuid.UUID]) -> None:
-    """Extend the lease of running jobs: waiting for an LLM rate window can take minutes."""
-    await session.execute(
+async def renew(session: AsyncSession, job_ids: Collection[uuid.UUID]) -> set[uuid.UUID]:
+    """Extend the lease of running jobs: waiting for an LLM rate window can take minutes. Returns
+    those that still exist; the others went with their course."""
+    alive = await session.scalars(
         update(Job)
         .where(Job.id.in_(job_ids), Job.status == JobStatus.RUNNING)
         .values(locked_at=_now())
+        .returning(Job.id)
     )
+    found = set(alive)
     await session.commit()
+    return found
 
 
 async def complete(session: AsyncSession, job_id: uuid.UUID, result: dict[str, Any]) -> None:

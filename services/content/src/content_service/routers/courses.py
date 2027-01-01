@@ -48,8 +48,8 @@ from prizma_common.auth import Principal, require_role
 router = APIRouter(prefix="/courses", tags=["courses"])
 
 Uploader = Annotated[Principal, Depends(require_role("teacher", "student"))]
-PDF_TYPES = {"application/pdf", "application/x-pdf"}
-READ_BLOCK = 1024 * 1024
+# Some browsers do not know the type of a downloaded file; its first bytes decide anyway.
+PDF_TYPES = {"application/pdf", "application/x-pdf", "application/octet-stream"}
 
 
 def get_settings_dep(request: Request) -> ContentSettings:
@@ -72,15 +72,12 @@ def _parse_scores(raw: str | None) -> list[float] | None:
 
 
 async def _read_capped(upload: UploadFile, limit: int) -> bytes:
-    data = bytearray()
-    while block := await upload.read(READ_BLOCK):
-        data += block
-        if len(data) > limit:
-            raise HTTPException(
-                status.HTTP_413_CONTENT_TOO_LARGE,
-                f"PDF larger than {limit // (1024 * 1024)} MB",
-            )
-    return bytes(data)
+    """Its size is known once it is received, so nothing too large is brought into memory."""
+    if (upload.size or 0) > limit:
+        raise HTTPException(
+            status.HTTP_413_CONTENT_TOO_LARGE, f"PDF larger than {limit // (1024 * 1024)} MB"
+        )
+    return await upload.read()
 
 
 @router.post("", status_code=status.HTTP_202_ACCEPTED, response_model=CourseCreated)
@@ -89,7 +86,7 @@ async def upload_course(
     caller: CallerDep,
     session: SessionDep,
     settings: SettingsDep,
-    file: Annotated[UploadFile, File(description="Course PDF, at most 20 MB / 80 pages")],
+    file: Annotated[UploadFile, File(description="Course PDF, at most 50 MB / 600 pages")],
     title: Annotated[str | None, Form(max_length=200)] = None,
     mi_scores: Annotated[
         str | None,

@@ -23,7 +23,7 @@ from content_service import jobqueue, metrics
 from content_service.annotate import annotate_course
 from content_service.cache import Cache
 from content_service.changes import announce
-from content_service.inference import InferenceClient
+from content_service.inference import InferenceClient, InferenceUnavailable
 from content_service.models import (
     Chunk,
     Concept,
@@ -35,6 +35,7 @@ from content_service.models import (
     QuizQuestion,
     Section,
 )
+from content_service.pipeline.draft import QUIZ_CONCEPTS, worth_it
 from content_service.pipeline.generate import (
     SectionInput,
     SectionResult,
@@ -43,7 +44,13 @@ from content_service.pipeline.generate import (
     summarize,
 )
 from content_service.pipeline.llm import LLMClient, LLMUnavailable
-from content_service.pipeline.quiz import CONCEPTS, QuizConcept, generate_quiz
+from content_service.pipeline.quiz import (
+    CONCEPTS,
+    FACTUAL_LEVELS,
+    QuizConcept,
+    generate_quiz,
+    simple_quiz,
+)
 from content_service.pipeline.routing import top_intelligences
 
 log = logging.getLogger(__name__)
@@ -76,6 +83,9 @@ def generate_payload(
         "reading": reading,  # the section someone is waiting for
         "intelligences": intelligences,
     }
+
+
+MAX_PASSAGES = 5  # that name a concept, for the local model's quiz
 
 
 class RetryLater(Exception):
@@ -207,6 +217,8 @@ async def process_course(
                 error=None,
             )
         )
+        # Everything is taken out of the PDF now: it would only fill the disk.
+        await session.execute(delete(CourseFile).where(CourseFile.course_id == course_id))
 
     result = {
         "pages": len(state["pages"]),
@@ -408,6 +420,28 @@ async def load_quiz_concepts(session: AsyncSession, course_id: uuid.UUID) -> lis
     ]
 
 
+async def load_simple_concepts(session: AsyncSession, course_id: uuid.UUID) -> list[QuizConcept]:
+    """For the local model's quiz: more concepts, as some will not get a usable meaning, and every
+    passage that names them, as the one that explains them is not always the first."""
+    concepts = list(
+        await session.scalars(
+            select(Concept)
+            .where(Concept.course_id == course_id)
+            .order_by(Concept.score.desc(), Concept.first_chunk_ord)
+            .limit(QUIZ_CONCEPTS)
+        )
+    )
+    found = []
+    for c in concepts:
+        named = select(Chunk.text).where(
+            Chunk.course_id == course_id, Chunk.text.icontains(c.name, autoescape=True)
+        )
+        texts = list(await session.scalars(named.order_by(Chunk.ord).limit(MAX_PASSAGES)))
+        if texts:
+            found.append(QuizConcept(c.id, c.name, c.definition, "\n".join(texts), c.first_page))
+    return found
+
+
 async def process_quiz(
     sessionmaker: async_sessionmaker[AsyncSession],
     llm: LLMClient | None,
@@ -416,6 +450,7 @@ async def process_quiz(
     level: str,
     inference: InferenceClient | None = None,
     exam_id: uuid.UUID | None = None,
+    drafts: bool = False,
 ) -> dict[str, Any]:
     """The practice quiz of a level, or with ``exam_id`` questions nobody has seen yet.
 
@@ -423,7 +458,7 @@ async def process_quiz(
     shows the answers. Anyone with the same PDF gets the same practice quiz from the cache.
     """
     if exam_id is not None:
-        await process_quiz(sessionmaker, llm, cache, course_id, level, inference)
+        await process_quiz(sessionmaker, llm, cache, course_id, level, inference, drafts=drafts)
     start = time.perf_counter()
     async with sessionmaker() as session:
         exists = await session.scalar(
@@ -452,7 +487,25 @@ async def process_quiz(
             llm, cache, level, concepts, inference, avoid=seen if exam_id else ()
         )
     except LLMUnavailable as exc:
-        raise RetryLater(max(30.0, exc.retry_after or 60.0), {"error": str(exc)[:300]}) from exc
+        later = RetryLater(max(30.0, exc.retry_after or 60.0), {"error": str(exc)[:300]})
+        # A simple quiz tests facts only: Knowledge, Wisdom and exams wait for the real one.
+        simple = drafts and exam_id is None and level in FACTUAL_LEVELS
+        if llm is None or not simple or not worth_it(exc.retry_after):
+            raise later from exc
+        async with sessionmaker() as session:
+            rows = await session.execute(
+                select(Concept.name, Concept.definition)
+                .where(Concept.course_id == course_id)
+                .order_by(Concept.score.desc())
+                .limit(20)
+            )
+            others = [(name, definition) for name, definition in rows]
+            concepts = await load_simple_concepts(session, course_id)
+        try:
+            made = await simple_quiz(llm, concepts, others, inference)
+        except (LLMUnavailable, InferenceUnavailable) as failed:
+            log.warning("no simple quiz", extra={"error": str(failed)[:300]})
+            raise later from exc
     async with sessionmaker() as session, session.begin():
         quiz = Quiz(
             id=uuid.uuid4(),

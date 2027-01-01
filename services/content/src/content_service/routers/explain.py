@@ -67,7 +67,11 @@ async def explain(
             or ords,
         }
         out.format = FormatOut(
-            intelligence=intelligence, **content, faithfulness=row.faithfulness, flagged=row.flagged
+            intelligence=intelligence,
+            **content,
+            faithfulness=row.faithfulness,
+            flagged=row.flagged,
+            draft=row.draft,
         )
         return out
 

@@ -61,16 +61,18 @@ async def _formats(
             AdaptedOutput.content,
             AdaptedOutput.faithfulness,
             AdaptedOutput.flagged,
+            AdaptedOutput.draft,
         ).where(AdaptedOutput.cache_key.in_(list(wanted)))
     )
     formats = {}
-    for key, content, faithfulness, flagged in rows:
+    for key, content, faithfulness, flagged, draft in rows:
         section, intelligence, level = wanted[key]
         formats[section.ord, intelligence, level] = {
             **content,
             "source_chunks": _own_chunks(content, section),
             "faithfulness": faithfulness,
             "flagged": flagged,
+            "draft": draft,
         }
     return formats
 
@@ -105,6 +107,12 @@ def _writes(job: Job, course: Course) -> set[str]:
 def _covers(job: Job, ord_: int) -> bool:
     sections = job.payload.get("sections")
     return sections is None or ord_ in sections
+
+
+def _drafts(section: Section, intelligences, level, formats) -> set[str]:
+    """What a hosted model still has to write again."""
+    made = {i: formats.get((section.ord, i, level)) for i in intelligences}
+    return {i for i, f in made.items() if f and f["draft"]}
 
 
 def _ready(sections, intelligences, level, formats) -> int:
@@ -164,21 +172,21 @@ async def lesson_level(
     jobs: list[Job] = []
     if course.status != CourseStatus.READY:
         state = "pending"  # the analysis job queues Data + Information when it finishes
-    elif ready == len(sections):
-        state = "complete"
     else:
         near = [s for s in sections if section <= s.ord <= section + READ_AHEAD]
         missing = [s.ord for s in near if not _ready([s], intel, level.value, formats)]
-        state = "generating" if missing else "ready"
-        active = await _active_jobs(session, course_id, level.value) if missing else []
+        drafts = {s.ord: _drafts(s, intel, level.value, formats) for s in near}
+        todo = [s.ord for s in near if s.ord in missing or drafts[s.ord]]
+        state = "generating" if missing else "complete" if ready == len(sections) else "ready"
+        active = await _active_jobs(session, course_id, level.value) if todo else []
         # Another group's job matters only when it writes something this reader gets too.
         jobs = [j for j in active if _writes(j, course) & set(intel)]
         lacking = {
-            o: {i for i in intel if (o, i, level.value) not in formats}
+            o: {i for i in intel if (o, i, level.value) not in formats or i in drafts[o]}
             - {i for j in jobs if _covers(j, o) for i in _writes(j, course)}
-            for o in missing
+            for o in todo
         }
-        if new := [o for o in missing if lacking[o]]:
+        if new := [o for o in todo if lacking[o]]:
             wanted = [i for i in intel if any(i in lacking[o] for o in new)]
             payload = generate_payload(course_id, [level.value], new, section, wanted)
             jobs.append(jobqueue.enqueue(session, GENERATE_KIND, course.owner_id, payload))
@@ -194,7 +202,7 @@ async def lesson_level(
         ready_sections=ready,
         total_sections=len(sections),
         job_ids=[j.id for j in jobs],
-        waits_until=waits_until(jobs),
+        waits_until=waits_until(jobs) if state == "generating" else None,
         sections=[
             SectionLevelOut(
                 ord=s.ord,

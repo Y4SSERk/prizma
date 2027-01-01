@@ -10,7 +10,7 @@ from sqlalchemy import select, update
 from content_service import jobqueue
 from content_service.cache import DbCache
 from content_service.erase import erase_courses
-from content_service.models import AdaptedOutput, Course, Job, LLMCacheEntry
+from content_service.models import AdaptedOutput, Course, CourseFile, Job, LLMCacheEntry
 from content_service.pipeline.generate import FormatGenerator
 from content_service.pipeline.graph import build_graph
 from content_service.processing import process_course
@@ -226,7 +226,7 @@ async def test_unreadable_pdf_fails_without_retry(api, worker_factory, session):
     assert job.status == "failed" and job.attempts == 1
     course = await session.scalar(select(Course).where(Course.id == uuid.UUID(body["course_id"])))
     await session.refresh(course)
-    assert course.status == "failed" and "unreadable" in course.error
+    assert course.status == "failed" and "damaged" in course.error
 
 
 async def test_too_many_pages_rejected(api, pdf_factory, worker_factory, settings):
@@ -245,6 +245,13 @@ async def test_retry_is_idempotent(api, sample_pdf, worker_factory, sessionmaker
     token, body = await _upload(api, sample_pdf)
     worker = worker_factory()
     await worker.run_once()
+    async with sessionmaker() as s:  # the PDF is not kept once everything is taken out of it
+        course_id = uuid.UUID(body["course_id"])
+        assert await s.get(CourseFile, course_id) is None
+        s.add(
+            CourseFile(course_id=course_id, filename="a", size_bytes=1, sha256="a", data=sample_pdf)
+        )
+        await s.commit()
     # A second run over the same course (e.g. a retry after a crash) replaces, never duplicates.
     await process_course(sessionmaker, worker.graph, uuid.UUID(body["course_id"]), 10)
     h = api.bearer(token)
@@ -363,13 +370,40 @@ async def test_failed_quiz_is_not_queued_on_every_poll(
     assert later["status"] == "generating" and later["job_id"] != str(job_id)
 
 
-async def test_quiz_waits_for_the_quota(api, sample_pdf, worker_factory, fake_llm, session):
+async def test_quiz_waits_for_the_quota(
+    api, sample_pdf, worker_factory, fake_llm, session, monkeypatch
+):
+    monkeypatch.setattr("content_service.processing.worth_it", lambda _: False)
     fake_llm.quiz_response = httpx.Response(429, headers={"retry-after": "900"})
     await _upload(api, sample_pdf)
     await _drain(worker_factory(fake_llm.client()))
     job = await session.scalar(select(Job).where(Job.kind == "generate_quiz"))
     await session.refresh(job)
     assert job.status == "queued" and job.attempts == 0
+    monkeypatch.undo()  # with the local model allowed, the facts are tested meanwhile
+    job.run_after = datetime.now(UTC)
+    await session.commit()
+    await _drain(worker_factory(fake_llm.client()))
+    await session.refresh(job)
+    assert job.status == "succeeded" and job.result["questions"] >= 4
+
+
+async def test_a_draft_is_shown_and_written_again(
+    api, sample_pdf, worker_factory, fake_llm, session
+):
+    token, body = await _upload(api, sample_pdf)
+    h, url = api.bearer(token), f"/lessons/{body['course_id']}/levels/data"
+    await _drain(worker_factory(fake_llm.client()))
+    await session.execute(update(AdaptedOutput).values(draft=True, model="local"))
+    await session.commit()
+
+    page = (await api.client.get(url, headers=h)).json()
+    assert page["status"] in ("ready", "complete") and page["job_ids"]
+    assert all(f["draft"] for f in page["sections"][0]["formats"])
+    await _drain(worker_factory(fake_llm.client()))
+    page = (await api.client.get(url, headers=h)).json()
+    assert not any(f["draft"] for f in page["sections"][0]["formats"])
+    assert page["job_ids"] == []  # nothing is left to do: no job each time the page is read
 
 
 async def test_llm_answers_remember_their_owner(api, sample_pdf, worker_factory, fake_llm, session):
@@ -378,6 +412,45 @@ async def test_llm_answers_remember_their_owner(api, sample_pdf, worker_factory,
     await _drain(worker_factory(fake_llm.client()))
     owners = set(await session.scalars(select(LLMCacheEntry.owner_id)))
     assert owners == {uuid.UUID(sub)}
+
+
+async def test_a_new_pdf_does_not_wait_for_lessons(session, sessionmaker, worker_factory):
+    for kind in ("generate_formats", "generate_quiz", "process_course"):
+        jobqueue.enqueue(session, kind, uuid.uuid4(), {})
+        await session.commit()
+    job = await jobqueue.claim(session, "w", "process_course")
+    assert job is not None and job.kind == "process_course"
+    assert await jobqueue.claim(session, "w", "process_course") is None
+
+
+async def test_erasing_a_course_stops_its_running_job(
+    api, sample_pdf, worker_factory, sessionmaker, session, monkeypatch
+):
+    monkeypatch.setattr("content_service.worker.BEAT_SECONDS", 0.05)
+    _, body = await _upload(api, sample_pdf)
+    worker = worker_factory()
+    started, ended = asyncio.Event(), []
+
+    async def waits_for_quota(job, course_id):
+        started.set()
+        try:
+            await asyncio.sleep(60)
+        finally:
+            ended.append(job.kind)
+
+    worker._execute = waits_for_quota
+    beat = asyncio.create_task(worker.keep_alive())
+    run = asyncio.create_task(worker.run_once())
+    await started.wait()
+    await asyncio.sleep(0.2)
+    assert ended == []  # the job goes on while its course is there
+    async with sessionmaker() as other:
+        await erase_courses(other, Course.id == uuid.UUID(body["course_id"]))
+        await other.commit()
+    assert await asyncio.wait_for(run, 30) is True
+    assert ended == ["process_course"] and not worker.running and not worker.tasks
+    worker.stop.set()
+    await beat
 
 
 async def test_lease_is_renewed_while_a_job_runs(worker_factory, session, sessionmaker):
