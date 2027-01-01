@@ -61,8 +61,14 @@ def test_class_average():
 
 @pytest.mark.parametrize(
     ("p", "step"),
-    [(0.0, "remediate"), (0.599, "remediate"), (0.6, "review"), (0.849, "review")]
-    + [(0.85, "advance"), (1.0, "advance")],
+    [
+        (0.0, "remediate"),
+        (0.599, "remediate"),
+        (0.6, "review"),
+        (0.849, "review"),
+        (0.85, "advance"),
+        (1.0, "advance"),
+    ],
 )
 def test_next_step_thresholds(p, step):
     assert next_step(p) == step

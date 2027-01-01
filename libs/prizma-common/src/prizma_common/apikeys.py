@@ -4,6 +4,7 @@ No service reads another's schema, so core-service exposes the active hashes on
 ``/api-keys/active``. User JWTs are never accepted here.
 """
 
+import asyncio
 import hashlib
 import logging
 import time
@@ -67,6 +68,12 @@ class KeyStore:
         self._keys = keys
         self._loaded_at = self.clock()
         return True
+
+    async def keep_fresh(self, seconds: float) -> None:
+        """Every ``seconds``; every 5 s until the first load, so startup order does not matter."""
+        while True:
+            await asyncio.sleep(seconds if self.usable else min(5.0, seconds))
+            await self.refresh()
 
     def find(self, raw: str) -> CallerKey | None:
         key = self._keys.get(hashlib.sha256(raw.encode()).hexdigest())

@@ -70,6 +70,8 @@ class Course(Base):
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     owner_id: Mapped[uuid.UUID] = mapped_column(Uuid, index=True)
+    # Classroom-lite: the class this lesson is shared with (ids live in core-service).
+    class_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, index=True)
     title: Mapped[str] = mapped_column(String(200))
     status: Mapped[str] = mapped_column(String(16), default=CourseStatus.QUEUED)
     page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
@@ -246,4 +248,44 @@ class LLMCacheEntry(Base):
     endpoint: Mapped[str] = mapped_column(String(16))
     model: Mapped[str] = mapped_column(String(64))
     response: Mapped[dict[str, Any]] = mapped_column(JSONB)
+    # Who uploaded the text it was made from, so it is erased with their account.
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True, index=True)
     created_at: Mapped[datetime] = _ts(server_default=func.now())
+
+
+class Quiz(Base):
+    """One multiple-choice quiz per course and DIKW level (F11)."""
+
+    __tablename__ = "quizzes"
+    __table_args__ = (
+        UniqueConstraint("course_id", "dikw_level", name="uq_quizzes_course_id_level"),
+        CheckConstraint(
+            "dikw_level IN ('data', 'information', 'knowledge', 'wisdom')", name="dikw_level"
+        ),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    course_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"))
+    dikw_level: Mapped[str] = mapped_column(String(16))
+    model: Mapped[str] = mapped_column(String(64))
+    created_at: Mapped[datetime] = _ts(server_default=func.now())
+
+
+class QuizQuestion(Base):
+    __tablename__ = "quiz_questions"
+    __table_args__ = (
+        UniqueConstraint("quiz_id", "ord", name="uq_quiz_questions_quiz_id_ord"),
+        CheckConstraint("correct BETWEEN 0 AND 3", name="correct"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    quiz_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("quizzes.id", ondelete="CASCADE"))
+    ord: Mapped[int] = mapped_column(Integer)
+    concept_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("concepts.id", ondelete="CASCADE"), index=True
+    )
+    stem: Mapped[str] = mapped_column(Text)
+    options: Mapped[list[str]] = mapped_column(ARRAY(Text))
+    correct: Mapped[int] = mapped_column(Integer)  # index in options; only core-service reads it
+    explanation: Mapped[str] = mapped_column(Text)
+    page: Mapped[int] = mapped_column(Integer)

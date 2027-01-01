@@ -8,7 +8,9 @@ as a JSON file) share one interface.
 """
 
 import hashlib
+import uuid
 from collections.abc import Sequence
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Protocol
@@ -19,6 +21,9 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from content_service.models import AdaptedOutput, LLMCacheEntry
+
+# Whose job is running: cached answers made from their PDF are erased with their account.
+cache_owner: ContextVar[uuid.UUID | None] = ContextVar("cache_owner", default=None)
 
 
 def sha256_hex(*parts: str) -> str:
@@ -100,7 +105,11 @@ class DbCache:
             await session.execute(
                 insert(LLMCacheEntry)
                 .values(
-                    key=key, endpoint=value.endpoint, model=value.model, response=value.response
+                    key=key,
+                    endpoint=value.endpoint,
+                    model=value.model,
+                    response=value.response,
+                    owner_id=cache_owner.get(),
                 )
                 .on_conflict_do_nothing(index_elements=["key"])
             )

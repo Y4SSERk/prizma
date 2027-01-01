@@ -130,16 +130,18 @@ class LLMClient:
         max_tokens: int = 4096,
         only: set[str] | None = None,
         max_wait: float = DEFAULT_MAX_WAIT,
+        prefer: str | None = None,
     ) -> tuple[T, LLMCall]:
         """Return the first endpoint's schema-valid answer; ``parse`` validates (and may raise).
 
         ``only`` restricts the chain to the named endpoints; ``max_wait`` is how long to wait for
-        a rate window on one endpoint before moving to the next.
+        a rate window on one endpoint before moving to the next. ``prefer`` names the endpoint to
+        try first (the cheap model for quizzes).
         """
         errors: list[str] = []
         retry_after: list[float] = []
         truncated = False
-        for endpoint in self.endpoints:
+        for endpoint in sorted(self.endpoints, key=lambda e: e.name != prefer):
             if only is not None and endpoint.name not in only:
                 continue
             if not endpoint.usable:

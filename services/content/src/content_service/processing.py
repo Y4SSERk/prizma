@@ -2,6 +2,7 @@
 
 - ``process_course``: parse, chunk and extract concepts from an uploaded PDF, store sections, then
   queue ``generate_formats`` for the Data + Information levels (progressive delivery).
+- ``generate_quiz``: the multiple-choice quiz of one level.
 - ``generate_formats``: generate the missing formats of some levels for the course's top 3
   intelligences, section by section, into the shared format cache.
 """
@@ -9,13 +10,15 @@
 import logging
 import time
 import uuid
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from content_service import jobqueue
+from content_service import jobqueue, metrics
 from content_service.annotate import annotate_course
+from content_service.cache import Cache
 from content_service.inference import InferenceClient
 from content_service.models import (
     Chunk,
@@ -24,6 +27,8 @@ from content_service.models import (
     Course,
     CourseFile,
     CourseStatus,
+    Quiz,
+    QuizQuestion,
     Section,
 )
 from content_service.pipeline.generate import (
@@ -32,11 +37,14 @@ from content_service.pipeline.generate import (
     build_sections,
     summarize,
 )
+from content_service.pipeline.llm import LLMClient, LLMUnavailable
+from content_service.pipeline.quiz import CONCEPTS, QuizConcept, generate_quiz
 
 log = logging.getLogger(__name__)
 
 JOB_KIND = "process_course"
 GENERATE_KIND = "generate_formats"
+QUIZ_KIND = "generate_quiz"
 UPLOAD_LEVELS = ["data", "information"]
 PROMPT_CONCEPTS = 20
 
@@ -80,6 +88,7 @@ async def process_course(
     async with sessionmaker() as session, session.begin():
         # Idempotent on retry: replace whatever a previous attempt stored.
         await session.execute(delete(Chunk).where(Chunk.course_id == course_id))
+        await session.execute(delete(Quiz).where(Quiz.course_id == course_id))
         await session.execute(delete(Concept).where(Concept.course_id == course_id))
         await session.execute(delete(Section).where(Section.course_id == course_id))
         session.add_all(
@@ -134,6 +143,10 @@ async def process_course(
         follow_up = jobqueue.enqueue(
             session, GENERATE_KIND, owner_id, {"course_id": str(course_id), "levels": UPLOAD_LEVELS}
         )
+        if concepts:  # the first quiz is ready by the time the first formats are read
+            jobqueue.enqueue(
+                session, QUIZ_KIND, owner_id, {"course_id": str(course_id), "level": "data"}
+            )
         await session.execute(
             update(Course)
             .where(Course.id == course_id)
@@ -156,6 +169,7 @@ async def process_course(
         "llm": state.get("llm"),
         "timings": {**state["timings"], "total": round(time.perf_counter() - start, 3)},
     }
+    metrics.count_tokens("concepts", state.get("llm"))
     log.info("course processed", extra={"course_id": str(course_id), **result})
     return result
 
@@ -206,8 +220,9 @@ async def generate_formats(
     levels: list[str],
     inference: InferenceClient | None = None,
 ) -> dict[str, Any]:
-    start = time.perf_counter()
+    start, started_at = time.perf_counter(), datetime.now(UTC)
     annotations = await annotate_course(sessionmaker, inference, course_id)
+    annotate_seconds = time.perf_counter() - start
     async with sessionmaker() as session:
         course, sections, concepts = await load_sections(session, course_id)
     if not sections:
@@ -222,6 +237,10 @@ async def generate_formats(
         }
     )
     results = state["results"]
+    first = min(results, key=lambda r: r.section_ord)
+    if "data" in levels and first.generated and not first.missing:
+        waited = (started_at - course.created_at).total_seconds()
+        metrics.FIRST_CONTENT.observe(waited + annotate_seconds + first.seconds)
     summary = {
         "levels": levels,
         "intelligences": list(course.top_intelligences),
@@ -229,6 +248,7 @@ async def generate_formats(
         **annotations,
         "seconds": round(time.perf_counter() - start, 2),
     }
+    metrics.count_formats(summary)
     log.info("formats generated", extra={"course_id": str(course_id), **summary})
     waits = [r.retry_after for r in results if r.missing and r.retry_after is not None]
     if summary["missing"]:
@@ -237,3 +257,87 @@ async def generate_formats(
         # Quota or rate window: everything done so far is cached, so the retry is cheap.
         raise RetryLater(max(30.0, min(waits)) if waits else 60.0, summary)
     return summary
+
+
+async def load_quiz_concepts(session: AsyncSession, course_id: uuid.UUID) -> list[QuizConcept]:
+    """The course's main concepts, each with the passage that introduces it."""
+    concepts = list(
+        await session.scalars(
+            select(Concept)
+            .where(Concept.course_id == course_id)
+            .order_by(Concept.score.desc(), Concept.first_chunk_ord)
+            .limit(CONCEPTS)
+        )
+    )
+    wanted = {o for c in concepts for o in (c.first_chunk_ord, c.first_chunk_ord + 1)}
+    texts = dict(
+        (
+            await session.execute(
+                select(Chunk.ord, Chunk.text).where(
+                    Chunk.course_id == course_id, Chunk.ord.in_(wanted)
+                )
+            )
+        ).all()
+    )
+    return [
+        QuizConcept(
+            id=c.id,
+            name=c.name,
+            definition=c.definition,
+            # The next chunk too: an introduction alone rarely holds three facts.
+            passage=f"{texts.get(c.first_chunk_ord, '')}\n{texts.get(c.first_chunk_ord + 1, '')}",
+            page=c.first_page,
+        )
+        for c in concepts
+    ]
+
+
+async def process_quiz(
+    sessionmaker: async_sessionmaker[AsyncSession],
+    llm: LLMClient | None,
+    cache: Cache,
+    course_id: uuid.UUID,
+    level: str,
+    inference: InferenceClient | None = None,
+) -> dict[str, Any]:
+    start = time.perf_counter()
+    async with sessionmaker() as session:
+        exists = await session.scalar(
+            select(Quiz.id).where(Quiz.course_id == course_id, Quiz.dikw_level == level)
+        )
+        concepts = await load_quiz_concepts(session, course_id)
+    if exists is not None:
+        return {"quiz_id": str(exists), "level": level, "already_there": True}
+    if not concepts:
+        raise LookupError(f"course {course_id} has no concepts to ask about")
+    try:
+        made = await generate_quiz(llm, cache, level, concepts, inference)
+    except LLMUnavailable as exc:
+        raise RetryLater(max(30.0, exc.retry_after or 60.0), {"error": str(exc)[:300]}) from exc
+    async with sessionmaker() as session, session.begin():
+        quiz = Quiz(id=uuid.uuid4(), course_id=course_id, dikw_level=level, model=made.model)
+        session.add(quiz)
+        await session.flush()
+        session.add_all(
+            QuizQuestion(
+                quiz_id=quiz.id,
+                ord=i,
+                concept_id=concepts[q.concept].id,
+                stem=q.stem,
+                options=list(q.options),
+                correct=q.correct,
+                explanation=q.explanation,
+                page=concepts[q.concept].page,
+            )
+            for i, q in enumerate(made.questions)
+        )
+    metrics.count_tokens("quiz", made.call)
+    return {
+        "quiz_id": str(quiz.id),
+        "level": level,
+        "questions": len(made.questions),
+        "dropped": made.dropped,
+        "cache_hit": made.call is None,
+        "llm": made.call,
+        "seconds": round(time.perf_counter() - start, 2),
+    }

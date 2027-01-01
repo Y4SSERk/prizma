@@ -176,10 +176,8 @@ async def test_the_next_answer_becomes_the_label_of_the_last_prediction(
     await seed_api_keys(session, [{"name": "mlops", "scopes": ["outcomes:read"], "key": key}])
     since = {"since": (datetime.now(UTC) - timedelta(hours=1)).isoformat()}
     resp = await client.get("/internal/outcomes", params=since, headers={"X-API-Key": key})
-    assert [(o["prediction_id"], o["label"]) for o in resp.json()] == [
-        (f"{1:032x}", "0"),
-        (f"{2:032x}", "1"),
-    ] or sorted(o["label"] for o in resp.json()) == ["0", "1"]
+    labels = {o["prediction_id"]: o["label"] for o in resp.json()}
+    assert labels == {f"{1:032x}": "0", f"{2:032x}": "1"}
     assert (await client.get("/internal/outcomes", params=since, headers=auth)).status_code == 401
 
 

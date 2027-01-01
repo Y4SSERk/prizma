@@ -15,6 +15,7 @@ class CourseOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    class_id: uuid.UUID | None
     title: str
     status: str
     page_count: int | None
@@ -117,3 +118,43 @@ class LevelOut(BaseModel):
     total_sections: int
     job_id: uuid.UUID | None
     sections: list[SectionLevelOut]
+
+
+class QuestionOut(BaseModel):
+    """Never holds the right answer: only core-service gets it, to grade."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    concept_id: uuid.UUID
+    concept: str
+    stem: str
+    options: list[str]
+
+
+class QuizOut(BaseModel):
+    # ready; generating: poll again; failed: generation gave up, asking again later retries it.
+    status: str
+    course_id: uuid.UUID
+    level: str
+    quiz_id: uuid.UUID | None = None
+    job_id: uuid.UUID | None = None
+    questions: list[QuestionOut] = []
+
+
+class QuestionKey(BaseModel):
+    id: uuid.UUID
+    concept_id: uuid.UUID
+    concept: str
+    correct: int
+    explanation: str
+    page: int
+
+
+class QuizKey(BaseModel):
+    id: uuid.UUID
+    course_id: uuid.UUID
+    owner_id: uuid.UUID
+    class_id: uuid.UUID | None
+    level: str
+    questions: list[QuestionKey]

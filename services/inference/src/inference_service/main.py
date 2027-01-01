@@ -31,13 +31,6 @@ async def _every(seconds: float, action: Callable[[], Awaitable[object]]) -> Non
             log.exception("background refresh failed")
 
 
-async def _refresh_keys(keys: KeyStore, seconds: float) -> None:
-    """Every ``seconds``; every 5 s until the first load, so startup order does not matter."""
-    while True:
-        await asyncio.sleep(seconds if keys.usable else min(5.0, seconds))
-        await keys.refresh()
-
-
 async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
     """422 without echoing the input: it can be NaN (not JSON) or course text."""
     errors = [{k: e[k] for k in ("type", "loc", "msg")} for e in exc.errors()]
@@ -81,7 +74,7 @@ def create_app(settings: InferenceSettings | None = None) -> FastAPI:
                         ),
                     )
                 ),
-                asyncio.create_task(_refresh_keys(state.keys, settings.api_key_refresh_seconds)),
+                asyncio.create_task(state.keys.keep_fresh(settings.api_key_refresh_seconds)),
                 asyncio.create_task(
                     _every(
                         settings.model_refresh_seconds, lambda: state.registry.refresh_all(MODELS)

@@ -45,6 +45,15 @@ class ContentSettings(PrizmaSettings):
     content_inference_api_key: SecretStr = SecretStr("")
     inference_timeout_seconds: float = 60.0  # batches of 32 on a laptop CPU, worker only
 
+    # core-service: whose API keys may call /internal, and the caller's classes, profile, progress.
+    core_url: str = "http://core:8000"
+    content_core_api_key: SecretStr = SecretStr("")
+    api_key_refresh_seconds: float = 60.0
+    api_key_max_stale_seconds: float = 900.0
+
+    worker_concurrency: int = 2  # a quiz must not wait behind a long lesson
+    worker_metrics_port: int = 0  # Prometheus port of the worker; 0 disables it
+
     max_courses_per_day: int = 5  # per user; protects the free daily token budget
 
 
