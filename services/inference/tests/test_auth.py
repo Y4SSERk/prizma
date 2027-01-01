@@ -2,7 +2,7 @@
 
 import pytest
 
-from inference_service.auth import KeyStore
+from prizma_common.apikeys import KeyStore
 
 EMBED = {"texts": ["hello"]}
 ROUTES = [

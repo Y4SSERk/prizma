@@ -7,7 +7,6 @@ import numpy as np
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from prometheus_client import Histogram
 
-from inference_service.auth import CallerKey, require_key
 from inference_service.monitoring import MonitoringState
 from inference_service.onnx_models import NLI_LABELS, Embedder, NliModel
 from inference_service.prediction_log import PredictionLog, PredictionRow
@@ -31,6 +30,7 @@ from inference_service.schemas import (
     NliPrediction,
     ReloadOut,
 )
+from prizma_common.apikeys import CallerKey, require_key
 from prizma_common.kt import FEATURES
 
 DIKW, KT = "dikw", "kt"

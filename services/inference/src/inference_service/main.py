@@ -8,13 +8,13 @@ from fastapi import FastAPI, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
-from inference_service.auth import KeyStore
 from inference_service.config import InferenceSettings
 from inference_service.monitoring import MonitoringState
 from inference_service.onnx_models import Embedder, NliModel
 from inference_service.prediction_log import PredictionLog
 from inference_service.registry import ModelRegistry
 from inference_service.routes import MODELS, admin_router, router
+from prizma_common.apikeys import KeyStore
 from prizma_common.http import make_http_client
 from prizma_common.logging import configure_logging
 from prizma_common.metrics import instrument_app

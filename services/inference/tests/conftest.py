@@ -11,13 +11,13 @@ import pytest
 from skl2onnx import to_onnx
 from sklearn.linear_model import LogisticRegression
 
-from inference_service.auth import KeyStore
 from inference_service.config import InferenceSettings
 from inference_service.main import create_app
 from inference_service.monitoring import MonitoringState
 from inference_service.onnx_models import EMBEDDER_VERSION, EMBEDDING_DIM
 from inference_service.prediction_log import PredictionLog
 from inference_service.registry import ModelRegistry
+from prizma_common.apikeys import KeyStore
 from prizma_common.kt import FEATURES
 
 LEVELS = ["data", "information", "knowledge", "wisdom"]

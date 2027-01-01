@@ -4,6 +4,7 @@ Set TEST_DATABASE_URL (default: the `make test-db` container on 127.0.0.1:55432)
 """
 
 import asyncio
+import json
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -18,9 +19,10 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from core_service.clients import ServiceClients
 from core_service.config import CoreSettings
 from core_service.db import get_session
-from core_service.main import create_app
+from core_service.main import create_app, set_clients
 from core_service.migrate import upgrade
 from core_service.models import Role, User
 from core_service.security import hash_password
@@ -109,9 +111,91 @@ async def session(sessionmaker: async_sessionmaker[AsyncSession]) -> AsyncIterat
         yield s
 
 
+class FakeServices:
+    """content-service (quizzes, erasure) and inference-service (mastery) as one MockTransport."""
+
+    key = "pk_test_core"
+
+    def __init__(self) -> None:
+        self.quizzes: dict[str, dict] = {}
+        self.erased: list[str] = []
+        self.content_down = False
+        self.inference_down = False
+        self.mastery: float | None = None  # fixed answer; None: the share correct on the concept
+        self.features: list[list[float]] = []
+        self.predictions = 0
+
+    def add_quiz(
+        self,
+        owner: str,
+        *,
+        class_id: str | None = None,
+        level: str = "information",
+        course_id: str | None = None,
+        concepts: dict[str, str] | None = None,
+        per_concept: int = 3,
+    ) -> dict:
+        """The right answer to every question is choice 1."""
+        concepts = concepts or {str(uuid.uuid4()): name for name in ("atp", "glucose")}
+        quiz = {
+            "id": str(uuid.uuid4()),
+            "course_id": course_id or str(uuid.uuid4()),
+            "owner_id": owner,
+            "class_id": class_id,
+            "level": level,
+            "questions": [
+                {
+                    "id": str(uuid.uuid4()),
+                    "concept_id": cid,
+                    "concept": name,
+                    "correct": 1,
+                    "explanation": f"because {name}",
+                    "page": 3,
+                }
+                for cid, name in concepts.items()
+                for _ in range(per_concept)
+            ],
+        }
+        self.quizzes[quiz["id"]] = quiz
+        return quiz
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        content = request.url.host == "content"
+        if self.content_down if content else self.inference_down:
+            raise httpx.ConnectError("down")
+        if request.headers.get("X-API-Key") != self.key:
+            return httpx.Response(401)
+        last = request.url.path.rsplit("/", 1)[-1]
+        if request.method == "DELETE":
+            self.erased.append(last)
+            return httpx.Response(204)
+        if content:
+            quiz = self.quizzes.get(last)
+            return httpx.Response(200, json=quiz) if quiz else httpx.Response(404)
+        items = json.loads(request.content)["items"]
+        self.features = items
+        out = []
+        for features in items:
+            self.predictions += 1
+            p = features[1] if self.mastery is None else self.mastery
+            out.append({"id": f"{self.predictions:032x}", "p": p})
+        return httpx.Response(200, json={"model_version": "4", "predictions": out})
+
+
 @pytest.fixture
-def app(settings: CoreSettings, sessionmaker: async_sessionmaker[AsyncSession]) -> FastAPI:
+def services() -> FakeServices:
+    return FakeServices()
+
+
+@pytest.fixture
+def app(
+    settings: CoreSettings,
+    sessionmaker: async_sessionmaker[AsyncSession],
+    services: FakeServices,
+) -> FastAPI:
     app = create_app(settings)
+    client = httpx.AsyncClient(transport=httpx.MockTransport(services.handler))
+    set_clients(app, ServiceClients(client, "http://content", "http://inference", services.key))
 
     async def override() -> AsyncIterator[AsyncSession]:
         async with sessionmaker() as s:
@@ -157,6 +241,12 @@ class Api:
 
     async def login(self, email: str, password: str = PASSWORD) -> httpx.Response:
         return await self.client.post("/auth/login", json={"email": email, "password": password})
+
+    async def user(self, role: str = "student") -> tuple[dict, dict[str, str]]:
+        """A new account and its Authorization header."""
+        user = await self.register(role)
+        token = (await self.login(user["email"])).json()["access_token"]
+        return user, bearer(token)
 
     async def refresh_with(self, raw: str | None) -> httpx.Response:
         """Send exactly this refresh cookie (or none), ignoring the client's cookie jar."""

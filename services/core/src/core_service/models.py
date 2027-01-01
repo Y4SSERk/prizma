@@ -5,16 +5,21 @@ import uuid
 from datetime import datetime
 
 from sqlalchemy import (
+    BigInteger,
     Boolean,
     CheckConstraint,
     DateTime,
+    Float,
     ForeignKey,
+    Identity,
+    Index,
+    Integer,
     MetaData,
     String,
     Uuid,
     func,
 )
-from sqlalchemy.dialects.postgresql import ARRAY
+from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
 
 SCHEMA = "core"
@@ -37,7 +42,10 @@ class Role(enum.StrEnum):
 class ApiKeyScope(enum.StrEnum):
     PREDICT_READ = "predict:read"
     MODELS_ADMIN = "models:admin"
-    KEYS_READ = "keys:read"  # inference-service only: list the active key hashes
+    KEYS_READ = "keys:read"  # services that check keys: list the active key hashes
+    QUIZ_READ = "quiz:read"  # core-service only: quiz answers from content-service
+    OWNERS_DELETE = "owners:delete"  # core-service only: erase a deleted account's courses
+    OUTCOMES_READ = "outcomes:read"  # monitoring: what really happened after a prediction
 
 
 class Base(DeclarativeBase):
@@ -89,3 +97,116 @@ class ApiKey(Base):
         ForeignKey("users.id", ondelete="SET NULL"), nullable=True
     )
     created_at: Mapped[datetime] = _ts(server_default=func.now())
+
+
+def _owner(**kw: object) -> Mapped[uuid.UUID]:
+    """Every learner row goes away with its account (spec section 3, privacy)."""
+    return mapped_column(ForeignKey("users.id", ondelete="CASCADE"), **kw)  # type: ignore[arg-type]
+
+
+LEVEL_CHECK = "dikw_level IN ('data', 'information', 'knowledge', 'wisdom')"
+
+
+class MIProfile(Base):
+    __tablename__ = "mi_profiles"
+
+    user_id: Mapped[uuid.UUID] = _owner(primary_key=True)
+    scores: Mapped[list[float]] = mapped_column(ARRAY(Float))
+    answers: Mapped[dict[str, int]] = mapped_column(JSONB)  # for Cronbach's alpha
+    updated_at: Mapped[datetime] = _ts(server_default=func.now(), onupdate=func.now())
+
+
+class Classroom(Base):
+    __tablename__ = "classes"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    teacher_id: Mapped[uuid.UUID] = _owner(index=True)
+    name: Mapped[str] = mapped_column(String(100))
+    join_code: Mapped[str] = mapped_column(String(8), unique=True)
+    created_at: Mapped[datetime] = _ts(server_default=func.now())
+
+
+class Membership(Base):
+    __tablename__ = "memberships"
+
+    class_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("classes.id", ondelete="CASCADE"), primary_key=True
+    )
+    user_id: Mapped[uuid.UUID] = _owner(primary_key=True, index=True)
+    joined_at: Mapped[datetime] = _ts(server_default=func.now())
+
+
+class Attempt(Base):
+    """One answered question. ``seq`` gives the exact order knowledge tracing replays.
+
+    Course, quiz and concept ids belong to content-service: no foreign keys across schemas.
+    """
+
+    __tablename__ = "attempts"
+    __table_args__ = (
+        CheckConstraint(LEVEL_CHECK, name="dikw_level"),
+        Index("ix_attempts_user_id_seq", "user_id", "seq"),
+        Index("ix_attempts_concept_id", "concept_id"),
+    )
+
+    seq: Mapped[int] = mapped_column(BigInteger, Identity(), primary_key=True)
+    user_id: Mapped[uuid.UUID] = _owner()
+    submission_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    course_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    quiz_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    question_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    concept_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    dikw_level: Mapped[str] = mapped_column(String(16))
+    choice: Mapped[int] = mapped_column(Integer)
+    correct: Mapped[bool] = mapped_column(Boolean)
+    created_at: Mapped[datetime] = _ts(server_default=func.now())
+
+
+class Mastery(Base):
+    """Latest mastery probability of one concept at one DIKW level, with its review card."""
+
+    __tablename__ = "mastery"
+    __table_args__ = (
+        CheckConstraint(LEVEL_CHECK, name="dikw_level"),
+        CheckConstraint("p >= 0 AND p <= 1", name="p"),
+        CheckConstraint("box BETWEEN 1 AND 4", name="box"),
+        Index("ix_mastery_user_id_due_at", "user_id", "due_at"),
+    )
+
+    user_id: Mapped[uuid.UUID] = _owner(primary_key=True)
+    concept_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    dikw_level: Mapped[str] = mapped_column(String(16), primary_key=True)
+    course_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    quiz_id: Mapped[uuid.UUID] = mapped_column(Uuid)
+    concept: Mapped[str] = mapped_column(String(200))
+    p: Mapped[float] = mapped_column(Float)
+    model_version: Mapped[str] = mapped_column(String(32))
+    prediction_id: Mapped[str | None] = mapped_column(String(32), nullable=True)
+    box: Mapped[int] = mapped_column(Integer)
+    due_at: Mapped[datetime] = _ts()
+    updated_at: Mapped[datetime] = _ts(server_default=func.now(), onupdate=func.now())
+
+
+class LevelMastered(Base):
+    """A level reached the 0.85 threshold once. It stays open even if mastery drops later."""
+
+    __tablename__ = "levels_mastered"
+    __table_args__ = (CheckConstraint(LEVEL_CHECK, name="dikw_level"),)
+
+    user_id: Mapped[uuid.UUID] = _owner(primary_key=True)
+    course_id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True)
+    dikw_level: Mapped[str] = mapped_column(String(16), primary_key=True)
+    mastered_at: Mapped[datetime] = _ts(server_default=func.now())
+
+
+class PredictionOutcome(Base):
+    """Delayed label of a mastery prediction: the learner's next answer on that concept.
+
+    Holds no user id, so it is anonymous and survives account deletion.
+    """
+
+    __tablename__ = "prediction_outcomes"
+
+    prediction_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+    label: Mapped[str] = mapped_column(String(32))
+    created_at: Mapped[datetime] = _ts(server_default=func.now(), index=True)

@@ -4,11 +4,16 @@
   from ADMIN_PASSWORD or prompted for; it is never a CLI argument.
 - `python -m core_service.cli create-api-key --name content-worker --scope predict:read`:
   prints the new key once on stdout. Any older key with that name is revoked.
+- `python -m core_service.cli seed-api-keys`: registers the keys in API_KEYS_SEED, a JSON list of
+  {"name", "scopes", "key"}. Kubernetes uses it: Terraform creates the keys, core stores hashes.
+- `python -m core_service.cli export-mi`: the MI answers as anonymous CSV, for Cronbach's alpha.
 """
 
 import argparse
 import asyncio
+import csv
 import getpass
+import json
 import os
 import sys
 from datetime import UTC, datetime, timedelta
@@ -18,7 +23,8 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from core_service.config import get_settings
 from core_service.db import make_engine, make_sessionmaker
-from core_service.models import ApiKey, ApiKeyScope, Role, User
+from core_service.learning import MI_TEST
+from core_service.models import ApiKey, ApiKeyScope, MIProfile, Role, User
 from core_service.security import hash_password, new_api_key, sha256_hex
 
 
@@ -73,6 +79,53 @@ async def create_api_key(name: str, scopes: list[str], days: int) -> str:
         await engine.dispose()
 
 
+async def seed_api_keys(session: AsyncSession, seed: list[dict], days: int = 365) -> int:
+    """Store the hash of each given key; safe to run at every start."""
+    now = datetime.now(UTC)
+    added = 0
+    for entry in seed:
+        name, raw = str(entry["name"]), str(entry["key"])
+        scopes = sorted({ApiKeyScope(s).value for s in entry["scopes"]})
+        if len(raw) < 32:
+            raise ValueError(f"key {name!r} is too short")
+        row = await session.scalar(select(ApiKey).where(ApiKey.key_hash == sha256_hex(raw)))
+        if row is None:
+            await session.execute(
+                update(ApiKey)
+                .where(ApiKey.name == name, ApiKey.revoked_at.is_(None))
+                .values(revoked_at=now)
+            )
+            row = ApiKey(name=name, key_hash=sha256_hex(raw), prefix=raw[:12])
+            session.add(row)
+            added += 1
+        row.scopes, row.expires_at = scopes, now + timedelta(days=days)
+    await session.commit()
+    return added
+
+
+async def run_seed() -> int:
+    engine = make_engine(get_settings().database_url, pool_size=1)
+    try:
+        async with make_sessionmaker(engine)() as session:
+            return await seed_api_keys(session, json.loads(os.environ["API_KEYS_SEED"]))
+    finally:
+        await engine.dispose()
+
+
+async def export_mi(out) -> None:
+    """Answers only: no ids, no e-mails, no dates."""
+    engine = make_engine(get_settings().database_url, pool_size=1)
+    try:
+        async with make_sessionmaker(engine)() as session:
+            rows = list(await session.scalars(select(MIProfile.answers)))
+    finally:
+        await engine.dispose()
+    items = [i["id"] for i in MI_TEST["items"]]
+    writer = csv.DictWriter(out, items, lineterminator="\n")
+    writer.writeheader()
+    writer.writerows(sorted(rows, key=lambda a: [a[i] for i in items]))  # hides sign-up order
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog="core_service.cli")
     sub = parser.add_subparsers(dest="command", required=True)
@@ -84,7 +137,16 @@ def main(argv: list[str] | None = None) -> int:
         "--scope", action="append", required=True, choices=[s.value for s in ApiKeyScope]
     )
     key.add_argument("--days", type=int, default=90, choices=range(1, 366), metavar="1-365")
+    sub.add_parser("seed-api-keys")
+    sub.add_parser("export-mi")
     args = parser.parse_args(argv)
+
+    if args.command == "seed-api-keys":
+        print(f"{asyncio.run(run_seed())} API keys added")
+        return 0
+    if args.command == "export-mi":
+        asyncio.run(export_mi(sys.stdout))
+        return 0
 
     if args.command == "create-api-key":
         print(asyncio.run(create_api_key(args.name, args.scope, args.days)))
