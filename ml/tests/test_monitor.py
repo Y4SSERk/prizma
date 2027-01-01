@@ -1,6 +1,7 @@
 """Drift statistics, delayed metrics and the proposal: what fires, and what must stay quiet."""
 
 import json
+from types import SimpleNamespace
 
 import httpx
 import numpy as np
@@ -127,8 +128,12 @@ def test_dikw_new_subject_is_seen_in_the_embeddings():
 
 
 class Tags:
-    def __init__(self):
+    def __init__(self, tag=None):
         self.set, self.cleared = {}, []
+        self.tags = {} if tag is None else {"retrain_proposed": tag}
+
+    def get_model_version(self, name, version):
+        return SimpleNamespace(tags=self.tags)
 
     def set_model_version_tag(self, name, version, key, value):
         self.set[name, version, key] = value
@@ -149,6 +154,17 @@ def test_a_proposal_tags_the_champion_and_never_promotes():
     assert monitor.propose(client, report) == ["kt"]
     assert client.set == {("kt", "3", "retrain_proposed"): "PSI"}
     assert client.cleared == [("dikw", "1", "retrain_proposed")]
+
+
+@pytest.mark.parametrize("reasons", [[], ["PSI"]])
+def test_a_simulation_leaves_a_real_proposal_alone(reasons):
+    check = {"model": "kt", "version": "3", "reasons": reasons, "enough": True}
+    client = Tags("calibration is off")
+    monitor.propose(client, {"simulated": True, "checks": [check]})
+    assert client.set == {} and client.cleared == []
+    client = Tags("simulation: PSI")  # its own, it may replace or remove
+    monitor.propose(client, {"simulated": True, "checks": [check]})
+    assert bool(client.set) == bool(reasons) and bool(client.cleared) == (not reasons)
 
 
 def test_labels_travel_from_core_to_the_log():

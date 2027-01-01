@@ -324,20 +324,27 @@ def check(client, services: Services, simulated: bool, days: float = 7) -> list[
     return checks
 
 
+SIMULATION = "simulation: "
+
+
 def propose(client, report: dict[str, Any]) -> list[str]:
-    """Tag the champion so the proposal shows in MLflow. A person retrains and promotes."""
+    """Tag the champion so the proposal shows in MLflow. A person retrains and promotes.
+    A simulation never replaces or removes a proposal that real traffic made."""
     proposed = []
     for c in report["checks"]:
+        tag = client.get_model_version(c["model"], c["version"]).tags.get("retrain_proposed")
+        keep = report["simulated"] and tag is not None and not tag.startswith(SIMULATION)
         if c["reasons"]:
             reasons = "; ".join(c["reasons"])
-            prefix = "simulation: " if report["simulated"] else ""
-            client.set_model_version_tag(
-                c["model"], c["version"], "retrain_proposed", (prefix + reasons)[:5000]
-            )
+            prefix = SIMULATION if report["simulated"] else ""
+            if not keep:
+                client.set_model_version_tag(
+                    c["model"], c["version"], "retrain_proposed", (prefix + reasons)[:5000]
+                )
             print(f"RETRAIN PROPOSED for {c['model']} v{c['version']}: {reasons}")
             print(f"  make retrain MODEL={c['model']} && make promote MODEL={c['model']}")
             proposed.append(c["model"])
-        elif c["enough"]:
+        elif c["enough"] and not keep:
             client.delete_model_version_tag(c["model"], c["version"], "retrain_proposed")
     if not proposed:
         print("no retrain needed")

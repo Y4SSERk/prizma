@@ -204,6 +204,10 @@ def rollback(client, name: str) -> int:
     return 0
 
 
+def _reference_rows(n: int) -> np.ndarray:
+    return np.random.default_rng(params()["seed"]).permutation(n)[:REFERENCE_ROWS]
+
+
 def log_reference(name: str, bundle: Path, embedder=None) -> None:
     """The training snapshot monitoring compares with, kept with the model it belongs to."""
     import mlflow
@@ -211,11 +215,11 @@ def log_reference(name: str, bundle: Path, embedder=None) -> None:
     model = TabularModel.load(name, "0", bundle)
     if name == "kt":
         x, _ = kt.load_split("train")
-        rows = np.random.default_rng(params()["seed"]).permutation(len(x))[:REFERENCE_ROWS]
-        x = x[rows]
+        x = x[_reference_rows(len(x))]
     else:
         df = read_rows(DATASET)
-        texts = df.loc[df["split"] == "train", "text"].tolist()
+        texts = df.loc[df["split"] == "train", "text"].to_numpy()
+        texts = texts[_reference_rows(len(texts))].tolist()
         x = (embedder or Embedder(MODELS / "embedder")).embed(texts)
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         path = Path(tmp) / "reference.npz"

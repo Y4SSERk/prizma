@@ -171,3 +171,18 @@ def test_monotone_mastery(tmp_path, monkeypatch):
     grid = np.tile(x[:1], (20, 1))
     grid[:, 1] = np.linspace(0, 1, 20)
     assert (np.diff(model.predict_proba(grid)[:, 1]) >= -1e-9).all()
+
+
+def test_the_dikw_reference_is_capped_like_the_kt_one(monkeypatch, tmp_path):
+    import mlflow
+
+    n, saved = 20, {}
+    rows = pd.DataFrame({"split": ["train"] * n, "text": [f"passage {i}" for i in range(n)]})
+    monkeypatch.setattr(registry, "REFERENCE_ROWS", 8)
+    monkeypatch.setattr(registry, "read_rows", lambda path: rows)
+    model = SimpleNamespace(predict=lambda x: x, classes=["data"])
+    monkeypatch.setattr(registry.TabularModel, "load", lambda *args: model)
+    monkeypatch.setattr(mlflow, "log_artifact", lambda path: saved.update(np.load(path)))
+    embedder = SimpleNamespace(embed=lambda texts: np.zeros((len(set(texts)), 4)))
+    registry.log_reference("dikw", tmp_path, embedder)
+    assert len(saved["x"]) == 8
