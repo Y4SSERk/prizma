@@ -16,6 +16,7 @@ dev = [
     "prizma-ml",
     "pytest>=8.3",
     "pytest-asyncio>=0.25",
+    "pytest-cov>=6",  # the 70% coverage gate of spec section 8
     "ruff>=0.9",
 ]
 

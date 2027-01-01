@@ -59,10 +59,13 @@ def sample(chunks: pd.DataFrame, total: int, max_per_pdf: int, seed: int) -> pd.
     return picked.drop(columns="rank").sort_values(["pdf_id", "chunk_hash"], ignore_index=True)
 
 
-def prepare() -> pd.DataFrame:
+def passages(only: set[str] | None = None) -> pd.DataFrame:
+    """Every passage long enough to judge, of all the PDFs or of those named."""
     cfg = params()
     rows = []
     for pdf in manifest():
+        if only is not None and pdf["id"] not in only:
+            continue
         data = (CORPUS / f"{pdf['id']}.pdf").read_bytes()
         if _sha(data) != pdf["sha256"]:
             raise SystemExit(f"{pdf['id']}: file does not match corpus.json")
@@ -71,7 +74,11 @@ def prepare() -> pd.DataFrame:
             for c in build_chunks(to_blocks(extract_pages(data, MAX_PAGES)))
             if c.token_estimate >= cfg["sample"]["min_tokens"]
         )
-    chunks = pd.DataFrame(rows).drop_duplicates("chunk_hash")
+    return pd.DataFrame(rows).drop_duplicates("chunk_hash")
+
+
+def prepare() -> pd.DataFrame:
+    cfg, chunks = params(), passages()
     picked = sample(chunks, cfg["sample"]["chunks"], cfg["sample"]["max_per_pdf"], cfg["seed"])
     picked = CHUNKS_SCHEMA.validate(picked)
     write_rows(picked, CHUNKS)

@@ -13,6 +13,7 @@ import hashlib
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import time
 from pathlib import Path
@@ -39,6 +40,8 @@ from prizma_ml.paths import (
 from prizma_ml.schemas import DATASET_SCHEMA
 
 MODEL_NAMES = ("dikw", "kt")
+TEST_METRIC = {"dikw": "test_macro_f1", "kt": "test_auc"}
+REFERENCE_ROWS = 5000
 
 
 def make_client():
@@ -201,6 +204,25 @@ def rollback(client, name: str) -> int:
     return 0
 
 
+def log_reference(name: str, bundle: Path, embedder=None) -> None:
+    """The training snapshot monitoring compares with, kept with the model it belongs to."""
+    import mlflow
+
+    model = TabularModel.load(name, "0", bundle)
+    if name == "kt":
+        x, _ = kt.load_split("train")
+        rows = np.random.default_rng(params()["seed"]).permutation(len(x))[:REFERENCE_ROWS]
+        x = x[rows]
+    else:
+        df = read_rows(DATASET)
+        texts = df.loc[df["split"] == "train", "text"].tolist()
+        x = (embedder or Embedder(MODELS / "embedder")).embed(texts)
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
+        path = Path(tmp) / "reference.npz"
+        np.savez_compressed(path, x=x, p=model.predict(x), classes=np.array(model.classes))
+        mlflow.log_artifact(str(path))
+
+
 def _git(*args: str) -> str | None:
     """None outside a checkout (the Airflow image gets GIT_SHA instead)."""
     try:
@@ -210,7 +232,7 @@ def _git(*args: str) -> str | None:
     return out.stdout.strip()
 
 
-def register(client, name: str) -> str:
+def register(client, name: str, embedder=None) -> str:
     """Log the last trained bundle as a run and point @challenger at it."""
     import mlflow
 
@@ -243,6 +265,7 @@ def register(client, name: str) -> str:
         if "confusion" in metrics:
             mlflow.log_dict(metrics["confusion"], "confusion_val.json")
         mlflow.log_artifacts(str(bundle), "bundle")
+        log_reference(name, bundle, embedder)
     if not client.search_registered_models(f"name='{name}'"):
         client.create_registered_model(name)
     version = client.create_model_version(
@@ -258,6 +281,8 @@ def main() -> int:
     parser.add_argument("command", choices=["register", "promote", "rollback"])
     parser.add_argument("--model", default="dikw", choices=MODEL_NAMES)
     args = parser.parse_args()
+    # MLflow prints emoji, which a Windows console code page cannot encode.
+    sys.stdout.reconfigure(errors="replace")
     client = make_client()
     if args.command == "register":
         register(client, args.model)

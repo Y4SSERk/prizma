@@ -16,3 +16,8 @@ kt:
 gates:
   min_gain_over_baseline: 0.02
   max_p95_ms: 100
+monitoring:
+  min_rows: 90            # below this, PSI is mostly noise
+  min_labels: 50
+  max_psi: 0.2
+  max_metric_drop: 0.05

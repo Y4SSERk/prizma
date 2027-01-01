@@ -1,0 +1,47 @@
+{
+ "val_macro_f1": 0.5402,
+ "train_macro_f1": 0.9608,
+ "baseline_majority_macro_f1": 0.1533,
+ "baseline_rules_macro_f1": 0.2123,
+ "best_c": 10.0,
+ "majority_class": "information",
+ "rows": {
+  "train": 204,
+  "val": 52,
+  "test": 44
+ },
+ "grid": {
+  "0.1": 0.2786,
+  "0.3": 0.3214,
+  "1.0": 0.4604,
+  "3.0": 0.5122,
+  "10.0": 0.5402
+ },
+ "confusion": {
+  "data": {
+   "data": 6,
+   "information": 0,
+   "knowledge": 3,
+   "wisdom": 2
+  },
+  "information": {
+   "data": 2,
+   "information": 12,
+   "knowledge": 7,
+   "wisdom": 2
+  },
+  "knowledge": {
+   "data": 0,
+   "information": 1,
+   "knowledge": 10,
+   "wisdom": 2
+  },
+  "wisdom": {
+   "data": 0,
+   "information": 3,
+   "knowledge": 0,
+   "wisdom": 2
+  }
+ },
+ "onnx_sha256": "85539a9c7f7442d51347b4d1df756ca6f2807b11268fd1d5cc09f00abf2cd0a9"
+}
