@@ -809,13 +809,14 @@ progress::-moz-progress-bar {
   border-radius: 50%;
   background: var(--band);
 }
-.tabs button:hover:not(:disabled) {
+.tabs button:hover:not(:disabled, [aria-pressed="true"]) {
   background: var(--surface-2);
   transform: none;
 }
 .tabs button[aria-pressed="true"] {
   background: var(--ink);
   color: var(--bg);
+  transform: none;
 }
 .page {
   --band-ink: color-mix(in srgb, var(--band) 58%, var(--ink));

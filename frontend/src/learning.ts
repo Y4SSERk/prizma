@@ -56,14 +56,28 @@ export function pages(start: number, end: number): string {
   return start === end ? `Page ${start}` : `Pages ${start} to ${end}`;
 }
 
-/** Mermaid draws the quotes of a quoted mind map label, unless the label is inside a shape. */
+/**
+ * Models write mind maps with habits Mermaid refuses: bare quoted labels, flowchart subgraphs, and
+ * topics as far left as the root (a mind map has one root). Repair those, leave the rest alone.
+ */
 export function diagramCode(code: string): string {
   if (!code.trimStart().startsWith("mindmap")) return code;
   let n = 0;
-  return code.replace(
-    /^([ \t]+)"([^"\n]*)"[ \t]*$/gm,
-    (_, indent: string, label: string) => `${indent}n${n++}["${label}"]`,
-  );
+  const lines = code
+    .split("\n")
+    .filter((line) => line.trim() && line.trim() !== "end")
+    .map((line) =>
+      line
+        .replace(/^(\s*)subgraph\s+(?:\w+\s*\[)?"?([^"\]\n]*)"?\]?\s*$/, '$1"$2"')
+        .replace(/^(\s+)"([^"]*)"\s*$/, (_, indent: string, label: string) => {
+          return `${indent}n${n++}["${label}"]`;
+        }),
+    );
+  const [head = "", root = "", ...topics] = lines;
+  const depth = (line: string) => line.length - line.trimStart().length;
+  const missing = depth(root) + 1 - Math.min(...topics.map(depth));
+  const shift = topics.length && missing > 0 ? " ".repeat(missing) : "";
+  return [head, root, ...topics.map((line) => shift + line)].join("\n");
 }
 
 /** Speakers alternate sides. A line without "Name:" has no speaker and stays on the first side. */

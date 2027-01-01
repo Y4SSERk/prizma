@@ -25,6 +25,18 @@ describe("generated content", () => {
     const flow = 'flowchart TD\n  A["Sun"] --> B["Sea"]';
     expect(diagramCode(flow)).toBe(flow);
   });
+  it("repairs mind maps written with subgraphs or several roots", () => {
+    const groups = 'mindmap\n  root((Lesson))\n    subgraph Tools\n      A["Video"]\n    end';
+    expect(diagramCode(groups)).toBe(
+      'mindmap\n  root((Lesson))\n    n0["Tools"]\n      A["Video"]',
+    );
+    const roots = 'mindmap\n  root("Setup")\n  sub("Plants")\n    leaf("Ivy")';
+    expect(diagramCode(roots)).toBe(
+      'mindmap\n  root("Setup")\n   sub("Plants")\n     leaf("Ivy")',
+    );
+    const named = 'mindmap\n  root((A))\n    subgraph one["Big idea"]\n    end';
+    expect(diagramCode(named)).toContain('n0["Big idea"]');
+  });
   it("pads short table rows to the header's width", () => {
     expect(tableRows(["Term | Meaning", "ATP"])).toEqual([
       ["Term", "Meaning"],
