@@ -5,9 +5,9 @@
 }
 
 (service_defaults) {
-	# /metrics is for Prometheus on the internal network, never public.
-	@metrics path /metrics
-	respond @metrics 404
+	# For Prometheus and for the other services on the internal network, never public.
+	@internal path /metrics /internal/* /api-keys/active
+	respond @internal 404
 }
 
 {$SITE_ADDRESS:localhost:8443} {
@@ -51,8 +51,15 @@
 		reverse_proxy inference:8000
 	}
 
-	# The React build is served here from week 6.
+	# The React build. Styles are inline in Mermaid's drawings, scripts never are.
 	handle {
-		respond 404
+		root * /srv
+		header Content-Security-Policy "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+		@hashed path /assets/*
+		header @hashed Cache-Control "public, max-age=31536000, immutable"
+		@page not path /assets/*
+		header @page Cache-Control "no-cache"
+		try_files {path} /index.html
+		file_server
 	}
 }

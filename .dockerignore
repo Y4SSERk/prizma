@@ -12,3 +12,10 @@ docs
 data
 models
 *.pem
+**/node_modules
+frontend/dist
+ml/corpus
+ml/build
+ml/.dvc/cache
+ml/data
+frontend/node_modules
