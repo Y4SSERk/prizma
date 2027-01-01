@@ -55,19 +55,38 @@ def one_page_pdf(lines: list[str]) -> bytes:
     return bytes(out)
 
 
+RENEW_AFTER = 600.0  # seconds; access tokens live 15 minutes, a long PDF takes more
+
+
 class Smoke:
     def __init__(self, client: httpx.Client, timeout: float) -> None:
         self.client = client
         self.timeout = timeout
         self.report: dict[str, Any] = {"checks": {}}
+        # First token of an account -> its current token, refresh cookie and age.
+        self.sessions: dict[str, tuple[str, httpx.Cookies, float]] = {}
 
     def check(self, name: str, ok: bool, detail: object = None) -> None:
         self.report["checks"][name] = ok if ok or detail is None else f"FAILED: {detail}"
         print(f"{'ok  ' if ok else 'FAIL'} {name}{'' if ok else f': {detail}'}", file=sys.stderr)
 
     def call(self, method: str, path: str, who: str | None = None, **kw: Any) -> httpx.Response:
-        headers = {"Authorization": f"Bearer {who}"} if who else {}
+        headers = {"Authorization": f"Bearer {self.current(who)}"} if who else {}
         return self.client.request(method, f"/api{path}", headers=headers, **kw)
+
+    def current(self, who: str) -> str:
+        """The account's valid access token, renewed with its refresh cookie when it gets old."""
+        token, cookies, since = self.sessions.get(who, (who, None, 0.0))
+        if cookies is None or time.monotonic() - since < RENEW_AFTER:
+            return token
+        self.client.cookies = cookies
+        token = self.client.post("/api/core/auth/refresh").raise_for_status().json()["access_token"]
+        return self.remember(who, token)
+
+    def remember(self, who: str, token: str) -> str:
+        self.sessions[who] = (token, httpx.Cookies(self.client.cookies), time.monotonic())
+        self.client.cookies.clear()  # two people share this client
+        return token
 
     def get(self, path: str, who: str) -> Any:
         return self.call("GET", path, who).raise_for_status().json()
@@ -86,8 +105,8 @@ class Smoke:
         who = {"email": f"smoke-{uuid.uuid4().hex[:12]}@example.com", "password": PASSWORD}
         self.call("POST", "/core/auth/register", json=who | {"role": role}).raise_for_status()
         login = self.call("POST", "/core/auth/login", json=who).raise_for_status()
-        self.client.cookies.clear()  # two people share this client
-        return login.json()["access_token"]
+        token = login.json()["access_token"]
+        return self.remember(token, token)
 
     def upload(self, who: str, pdf: bytes, **form: str) -> dict[str, str]:
         files = {"file": ("smoke.pdf", pdf, "application/pdf")}
