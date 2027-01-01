@@ -92,7 +92,7 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
   about 60% supported, against 18% for the same claims compared with a different section, so the
   check is a useful signal but not proof. The NLI "contradiction" label was often wrong and is
   not used.
-- **Open:** the spec's 95% pass rate is not measured yet on the golden set.
+- **Open:** the spec's 95% pass rate is still not measured on the golden set.
 
 ## D10 · Near-duplicates: same owner, same numbers and negations (week 4)
 
@@ -108,26 +108,105 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
 - Long chunks are embedded in 256-token windows and averaged. Embeddings are computed once per chunk
   in the worker, so this adds a few seconds per lesson and no user request waits for it.
 
-## Open: week 3 targets need revisiting
+## D12 · DIKW labels come from an LLM (week 4)
 
-- The Groq free tier is capped (100 requests and about 200K tokens per day per model, 8K tokens
-  per minute; the request cap is confirmed by the response headers). A 30-page lesson needs about
-  10 section calls for Data + Information, so the two models together allow roughly 15–20 full
-  lessons a day, and 8K tokens per minute makes the whole lesson take several minutes in the
-  background even though the first formats arrive in seconds. `MAX_COURSES_PER_DAY` (default 5)
-  protects the budget.
-- Golden set: 9 openly licensed PDFs (NASA guides, MIT OpenCourseWare notes); a 10th, the CDC
-  epidemiology text, was dropped at 152 pages. The first baseline (prompt `e10d3aa6a443`) holds
-  6 PDFs, mean score 77.9; `mit-algorithms-lec1`, `mit-probability-1a` and
-  `mit-western-philosophy-ses1` are still unscored because gpt-oss-120b hit its 200K tokens/day
-  cap. Rerun `golden run --update-baseline` after the reset (it merges). The first run exposed
-  that Groq reports strict-JSON truncation as an HTTP 400, now mapped to truncation so the batch
-  is split.
-- On some sections gpt-oss-20b returns JSON that breaks the format schema (HTTP 400); with the
-  primary out of quota, the section waits for the next window. Four golden PDFs used the
-  degraded concept step because the hosted calls failed and the local fallback is too slow.
-- The local fallback is slow on this laptop (i5-8365U, no GPU): about 3.5 minutes for the
-  concept step alone with `llama3.2:3b`. Generating formats locally will not meet the < 20 s
-  target; it works only as a slow backup.
-- `prizma_llm_tokens_total{node}` (section 8) is not exported yet: the worker has no /metrics
-  endpoint. Token counts are stored per job in `jobs.result` for now.
+- **Spec:** 300 hand-made labels, 50 labelled twice, Cohen's kappa.
+- **Built:** 300 labels suggested by an LLM and accepted unchecked. Each row says so
+  (`source=llm`), and `make label` and `make kappa` are ready for a person to check them.
+- **Impact:** the tagger's Macro-F1 (0.546 on 44 test passages, 95% CI 0.43–0.63) measures agreement
+  with that LLM, not with a person. It beats its baselines (0.145 and 0.387) but is under the
+  0.75 below which the spec asks for 300 more labels. Nothing in a lesson depends on the tag alone.
+
+## D13 · Who opens a level, and when (week 5)
+
+- Mastery is the knowledge-tracing probability averaged over a level's concepts; 0.85 opens the
+  next level, under 0.6 says "read again". Two clean rounds of a quiz are usually needed: one could
+  be luck.
+- content-service asks core-service with the user's own JWT, so it never decides access alone.
+- A wrong answer shows the page to read again, not the right option.
+- The ASSISTments file has no timestamps: "time since the last attempt" is counted in answers, in
+  training and in the service alike.
+
+## D14 · The worker (weeks 5 and 9)
+
+- Two jobs run at once, so a quiz does not wait behind a lesson. A lease renewed every 10 s replaces
+  a long fixed one; a job whose course is erased ends quietly and removes what it wrote.
+- While filling the rest of a lesson, calls leave 3,000 tokens of each minute's quota free for a
+  level or quiz a learner has just opened, and they wait only until enough tokens are back. A model
+  whose daily quota is used up is left alone until it returns.
+- Long PDFs get longer sections (about 10 a lesson). Contents pages are not taught.
+
+## D15 · Drift monitoring (week 7)
+
+- inference-service holds the drift and delayed-quality gauges; the Airflow task posts them. One
+  place to scrape, and no Pushgateway.
+- The training snapshot monitoring compares with (`reference.npz`) is stored in MLflow with the
+  model it belongs to.
+- PSI uses wider bins on small samples: ten bins on about 100 rows cross 0.2 by chance.
+- `make simulate-normal` uses unseen passages of the training PDFs. The test PDFs cover other
+  subjects, and the check rightly reports them as drift.
+- A proposal is a tag on the champion and a line in the log. It never promotes.
+
+## D16 · Airflow (week 7)
+
+- One container runs the API server, scheduler and DAG processor, with LocalExecutor. Airflow pins
+  its own dependencies, so it lives outside the workspace lock; DAG tasks run in a second
+  environment built from `uv.lock`.
+- It has its own Postgres role and schema, and a new password at every start. It listens on this
+  machine only, without a login.
+
+## D17 · Kubernetes (week 8)
+
+- The namespace enforces the "restricted" pod standard, and network policies list who may call whom.
+- kind runs with a mock LLM: a smoke test must not depend on a free quota. Use `OVERLAY=base` for
+  the real one.
+- Generated secrets are in the Terraform state file: local and ignored by Git.
+
+## D18 · Left out of the MVP
+
+- **Feast:** first to go under the spec's buffer rule. Both sides import the same feature code from
+  `prizma-common`, which is the main thing Feast would have guaranteed.
+- **Demo video:** not recorded.
+
+## D19 · `json` instead of `orjson` (week 9)
+
+- **Spec:** `orjson`. **Built:** the standard library's `json`.
+- **Why:** every `orjson` release so far (3.13.0 is the latest) has open advisories without a fix:
+  PYSEC-2026-4403 to 4406, two heap overflows, a use-after-free and a key mix-up. We parse text an
+  LLM wrote from a stranger's PDF. Speed does not matter here: an LLM call takes seconds.
+- The parser still refuses `NaN` and broken Unicode, as `orjson` did. It is one commit: revert it
+  once a fixed release exists.
+
+## Measured against the acceptance targets
+
+On the development laptop (i5-8365U, 8 GB for Docker), 2027-01-01. "Mock" is the kind cluster with
+a mock LLM: it shows what our own code costs, not what a learner waits with a real model.
+
+| Target | Result | Met |
+| --- | --- | --- |
+| First 3 formats of a 30-page PDF in < 60 s | 34 pages: 18.0 s with quota left, 61.8 s with the main model's daily quota used up. Mock, 1 page: 0.7 s | Only with quota left |
+| An opened level in < 20 s | 20.5 s with the main model's quota used up. Not measured since the last fixes with quota left (474.6 s before them). Mock: 0.6 s | **No** |
+| A re-upload costs 0 tokens | 0 calls, all formats from the cache | Yes |
+| Teacher, class code, shared lesson | Smoke test, Compose and kind | Yes |
+| Bad tokens, roles, owners and reused refresh tokens refused | Tests and smoke test | Yes |
+| `/predict/*` needs a key, rows carry `model_version` | Tests and smoke test | Yes |
+| Models beat their baselines | DIKW 0.546 against 0.387 (labels by an LLM, see D12), KT AUC 0.758 against 0.620 | Yes |
+| Promote and rollback live within 60 s | 22 s and 19 s. The drill set the alias by hand to an identical copy, because the gate refuses a model that is not better | Yes |
+| Drift simulation fires both alerts | Both fire in Prometheus and Grafana; usual traffic fires none | Yes |
+| CI on every PR in < 5 min, CD to kind | kind smoke test passes on the laptop. The workflows have not run on GitHub yet | **Not measured** |
+| `app` profile <= 1.5 GB RAM | About 0.75 GB | Yes |
+| <= 35K tokens per 30-page lesson | 34 pages: 72K so far with two quizzes, 31K of it cached prompt, and the quota ran out before the lesson was complete | **No** |
+| >= 95% NLI pass rate on the golden set | Not run on the golden set: no quota left | **Not measured** |
+
+Test coverage of the services and the shared library: 88% (gate: 70%).
+
+## Known limits
+
+- **Groq free tier:** 200K tokens a day and 8K a minute per model. Whole lessons take minutes in the
+  background, and a day's quota is a handful of long PDFs. `MAX_COURSES_PER_DAY` (default 5)
+  protects it.
+- `gpt-oss` models sometimes break the strict JSON schema (HTTP 400); the other model answers.
+- The local Ollama fallback needs about 3.5 minutes for the concept step alone on this laptop
+  (i5-8365U, no GPU).
+- Some PDFs store "fi" and "ff" as single glyphs without a text mapping; they read as "f"
+  ("simplifed"). The information is not in the file.
