@@ -1,5 +1,6 @@
 """JSON logging to stdout plus a request-id / access-log ASGI middleware."""
 
+import json
 import logging
 import sys
 import time
@@ -7,7 +8,6 @@ import uuid
 from contextvars import ContextVar
 from typing import Any
 
-import orjson
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 request_id_var: ContextVar[str | None] = ContextVar("request_id", default=None)
@@ -36,7 +36,7 @@ class JsonFormatter(logging.Formatter):
                 payload[key] = value
         if record.exc_info:
             payload["exc"] = self.formatException(record.exc_info)
-        return orjson.dumps(payload, default=str).decode()
+        return json.dumps(payload, default=str)
 
 
 def configure_logging(service: str, level: str = "INFO") -> None:

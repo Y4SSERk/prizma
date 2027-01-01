@@ -69,10 +69,16 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
-      - name: Python
+      - name: Python packages in the service images
         run: |
-          uv export --frozen --all-packages --no-emit-workspace --no-hashes -o requirements-audit.txt -q
-          uvx pip-audit -r requirements-audit.txt --no-deps --disable-pip
+          uv export --frozen --no-dev --no-emit-workspace --no-hashes -o audit.txt -q \
+            --package core-service --package content-service --package inference-service
+          uvx pip-audit -r audit.txt --no-deps --disable-pip
+      - name: Training and MLflow packages  # never exposed: reported, not blocking
+        if: always()
+        run: |
+          uv export --frozen --all-packages --no-emit-workspace --no-hashes -o audit-all.txt -q
+          uvx pip-audit -r audit-all.txt --no-deps --disable-pip || echo "::warning::see the list above"
       - name: Frontend
         if: always()
         run: npm --prefix frontend audit --omit=dev --audit-level=high

@@ -11,6 +11,7 @@ next endpoint; when none is left, ``LLMUnavailable.retry_after`` tells the calle
 """
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -20,7 +21,6 @@ from dataclasses import dataclass, field
 from typing import Any, TypeVar
 
 import httpx
-import orjson
 
 log = logging.getLogger(__name__)
 
@@ -260,7 +260,7 @@ class LLMClient:
         if choice.get("finish_reason") == "length":
             raise OutputTruncated("output truncated (max_tokens)")
         content = choice["message"].get("content") or ""
-        data = orjson.loads(_strip_fences(content))
+        data = _strict_json(_strip_fences(content))
         usage = payload.get("usage") or {}
         details = usage.get("prompt_tokens_details") or {}
         return data, LLMCall(
@@ -306,6 +306,17 @@ def _int(value: str | None) -> int | None:
         return int(float(value)) if value is not None else None
     except ValueError:
         return None
+
+
+def _strict_json(text: str) -> Any:
+    """``json`` also lets NaN and half emoji through; PostgreSQL then refuses to store them."""
+
+    def refuse(name: str) -> None:
+        raise ValueError(f"{name} is not JSON")
+
+    data = json.loads(text, parse_constant=refuse)
+    json.dumps(data, ensure_ascii=False).encode()  # UnicodeEncodeError is a ValueError
+    return data
 
 
 def _strip_fences(text: str) -> str:

@@ -8,6 +8,7 @@ refetch, rate-limited so forged ``kid`` values cannot hammer core.
 import asyncio
 import base64
 import hashlib
+import json
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
@@ -15,7 +16,6 @@ from typing import Annotated, Any, Protocol
 
 import httpx
 import jwt
-import orjson
 from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from jwt.algorithms import RSAAlgorithm
@@ -39,10 +39,12 @@ class Principal:
 def jwk_thumbprint(public_key: Any) -> str:
     """RFC 7638 SHA-256 thumbprint of an RSA public key, used as the ``kid``."""
     jwk = RSAAlgorithm.to_jwk(public_key, as_dict=True)
-    canonical = orjson.dumps(
-        {"e": jwk["e"], "kty": "RSA", "n": jwk["n"]}, option=orjson.OPT_SORT_KEYS
+    canonical = json.dumps(
+        {"e": jwk["e"], "kty": "RSA", "n": jwk["n"]}, sort_keys=True, separators=(",", ":")
     )
-    return base64.urlsafe_b64encode(hashlib.sha256(canonical).digest()).rstrip(b"=").decode()
+    return (
+        base64.urlsafe_b64encode(hashlib.sha256(canonical.encode()).digest()).rstrip(b"=").decode()
+    )
 
 
 def public_jwk(public_key: Any, kid: str) -> dict[str, str]:

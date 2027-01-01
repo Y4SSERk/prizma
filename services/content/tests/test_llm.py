@@ -304,3 +304,13 @@ async def test_a_model_out_of_daily_quota_is_left_alone_until_it_is_back():
     fake.now += 901
     await _ask(llm)
     assert asked[3] == "groq.test"
+
+
+@pytest.mark.parametrize("broken", ['{"a": NaN}', '{"a": "\\ud83d"}', '{"a": "\\ud83d'])
+async def test_an_answer_that_is_not_strict_json_goes_to_the_next_model(broken):
+    def handler(request: httpx.Request) -> httpx.Response:
+        bad = request.url.host == "groq.test"
+        return httpx.Response(200, json=_completion(broken if bad else '{"ok": true}'))
+
+    data, call = await _ask(_client(handler))
+    assert data == {"ok": True} and call.endpoint != "primary"

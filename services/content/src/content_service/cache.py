@@ -8,6 +8,7 @@ as a JSON file) share one interface.
 """
 
 import hashlib
+import json
 import uuid
 from collections.abc import Sequence
 from contextvars import ContextVar
@@ -15,7 +16,6 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-import orjson
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
@@ -140,13 +140,13 @@ class MemoryCache:
             "formats": self.formats,
             "responses": {k: asdict(v) for k, v in self.responses.items()},
         }
-        path.write_bytes(orjson.dumps(data))
+        path.write_text(json.dumps(data), encoding="utf-8")
 
     @classmethod
     def load(cls, path: Path) -> "MemoryCache":
         cache = cls()
         if path.exists():
-            data = orjson.loads(path.read_bytes())
+            data = json.loads(path.read_bytes())
             cache.formats = data.get("formats", {})
             cache.responses = {k: CachedResponse(**v) for k, v in data.get("responses", {}).items()}
         return cache
