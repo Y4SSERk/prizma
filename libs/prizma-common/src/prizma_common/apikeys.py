@@ -43,6 +43,7 @@ class KeyStore:
         self.clock = clock
         self._keys: dict[str, CallerKey] = {}
         self._loaded_at: float | None = None
+        self._loading: asyncio.Task[bool] | None = None
 
     @property
     def usable(self) -> bool:
@@ -69,6 +70,15 @@ class KeyStore:
         self._loaded_at = self.clock()
         return True
 
+    async def ready(self) -> bool:
+        """Whether keys can be checked. A call that comes before the first load does not wait for
+        the next round of ``keep_fresh``: it loads them now, once for all the calls that wait."""
+        if not self.usable:
+            if self._loading is None or self._loading.done():
+                self._loading = asyncio.create_task(self.refresh())
+            await asyncio.shield(self._loading)
+        return self.usable
+
     async def keep_fresh(self, seconds: float) -> None:
         """Every ``seconds``; every 5 s until the first load, so startup order does not matter."""
         while True:
@@ -92,7 +102,7 @@ def require_key(scope: str):
         if not raw:
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid or missing API key")
         store: KeyStore = request.app.state.keys
-        if not store.usable:
+        if not await store.ready():
             raise HTTPException(
                 status.HTTP_503_SERVICE_UNAVAILABLE,
                 "API keys not loaded yet",

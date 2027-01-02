@@ -461,7 +461,7 @@ a mock LLM: it shows what our own code costs, not what a learner waits with a re
 | Models beat their baselines | DIKW 0.546 against 0.387 (labels by an LLM, see D12), KT AUC 0.758 against 0.620 | Yes |
 | Promote and rollback live within 60 s | 22 s and 19 s. The drill set the alias by hand to an identical copy, because the gate refuses a model that is not better | Yes |
 | Drift simulation fires both alerts | Both fire in Prometheus and Grafana; usual traffic fires none | Yes |
-| CI on every PR in < 5 min, CD to kind | CI takes 70 to 90 s on GitHub. CD runs only after a merge to main: its kind smoke test passes on the laptop | **CD not run yet** |
+| CI on every PR in < 5 min, CD to kind | CI takes 70 to 110 s on GitHub. CD builds and publishes the four images, then passes the smoke test on a new kind cluster in about 2 min. Its first run failed: content had asked core for the API keys before core was up, and refused calls until the next try. A call now loads them itself | Yes |
 | `app` profile <= 1.5 GB RAM | About 0.75 GB; 1.1 GB right after a 31 MB and a 512-page upload | Yes |
 | <= 35K tokens per 30-page lesson | 34 pages read to the end at two levels: about 50K, estimated from real calls (15K is the text itself). The quota never allowed a whole run. A learner who reads three sections spends about 18K | **No** |
 | >= 95% NLI pass rate on the golden set | Hosted model: 17 of 18 formats (94%) on 3 PDFs, where the free quota ended. Local model: 150 of 150 on all 25 PDFs, but its rejected claims are removed first (D34) | **Local yes, hosted just under, on 3 PDFs** |
