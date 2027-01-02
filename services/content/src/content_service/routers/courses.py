@@ -2,7 +2,6 @@ import json
 import uuid
 from collections import defaultdict
 from datetime import UTC, datetime, timedelta
-from hashlib import sha256
 from pathlib import PurePath
 from typing import Annotated
 
@@ -21,18 +20,19 @@ from fastapi import (
 from fastapi.responses import StreamingResponse
 from sqlalchemy import func, select
 
-from content_service import jobqueue
+from content_service import files, jobqueue
 from content_service.access import CallerDep, OwnedCourse, ReadableCourse
 from content_service.config import ContentSettings
 from content_service.db import SessionDep
 from content_service.erase import erase_courses
+from content_service.jobqueue import PROCESS_KIND
 from content_service.models import (
     Chunk,
     Concept,
     ConceptPrereq,
     Course,
-    CourseFile,
     CourseStatus,
+    Job,
 )
 from content_service.pipeline.pdf import looks_like_pdf
 from content_service.pipeline.routing import (
@@ -41,13 +41,15 @@ from content_service.pipeline.routing import (
     top_intelligences,
     validate_profile,
 )
-from content_service.processing import JOB_KIND
 from content_service.schemas import ChunkOut, ConceptOut, CourseCreated, CourseDetail, CourseOut
+from content_service.uploads import UPLOADERS, UploadRoute
 from prizma_common.auth import Principal, require_role
+from prizma_common.inputs import Storable
 
 router = APIRouter(prefix="/courses", tags=["courses"])
+upload_router = APIRouter(prefix="/courses", tags=["courses"], route_class=UploadRoute)
 
-Uploader = Annotated[Principal, Depends(require_role("teacher", "student"))]
+Uploader = Annotated[Principal, Depends(require_role(*UPLOADERS))]
 # Some browsers do not know the type of a downloaded file; its first bytes decide anyway.
 PDF_TYPES = {"application/pdf", "application/x-pdf", "application/octet-stream"}
 
@@ -71,38 +73,51 @@ def _parse_scores(raw: str | None) -> list[float] | None:
         raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, f"mi_scores: {exc}") from None
 
 
-async def _read_capped(upload: UploadFile, limit: int) -> bytes:
-    """Its size is known once it is received, so nothing too large is brought into memory."""
+async def _check_file(upload: UploadFile, limit: int) -> None:
+    """Its size is known once it is received; its first bytes say what it is."""
     if (upload.size or 0) > limit:
         raise HTTPException(
             status.HTTP_413_CONTENT_TOO_LARGE, f"PDF larger than {limit // (1024 * 1024)} MB"
         )
-    return await upload.read()
+    if not looks_like_pdf(await upload.read(64 * 1024)):
+        # The declared MIME type is client-controlled; the magic bytes are what count.
+        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "File is not a PDF")
 
 
-@router.post("", status_code=status.HTTP_202_ACCEPTED, response_model=CourseCreated)
+@upload_router.post("", status_code=status.HTTP_202_ACCEPTED, response_model=CourseCreated)
 async def upload_course(
     principal: Uploader,
     caller: CallerDep,
     session: SessionDep,
     settings: SettingsDep,
     file: Annotated[UploadFile, File(description="Course PDF, at most 50 MB / 600 pages")],
-    title: Annotated[str | None, Form(max_length=200)] = None,
+    title: Annotated[str | None, Form(max_length=200), Storable] = None,
     mi_scores: Annotated[
         str | None,
-        Form(description="JSON array of 9 scores in [0, 1]; default: your MI test, or the class's"),
+        Form(
+            max_length=400,
+            description="JSON array of 9 scores in [0, 1]; default: your MI test, or the class's",
+        ),
     ] = None,
     class_id: Annotated[
         uuid.UUID | None, Form(description="Share the lesson with this class (its teacher only)")
     ] = None,
 ) -> CourseCreated:
-    if class_id is not None and await caller.class_role(class_id) != "teacher":
+    # Either way core says that the account still exists: a token outlives it by up to 15 minutes.
+    own = None
+    if class_id is None:
+        own = await caller.my_profile()
+    elif await caller.class_role(class_id) != "teacher":
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Class not found")
     since = datetime.now(UTC) - timedelta(days=1)
     recent = await session.scalar(
-        select(func.count())
-        .select_from(Course)
-        .where(Course.owner_id == uuid.UUID(principal.sub), Course.created_at >= since)
+        select(func.count())  # jobs, as they stay when the course is deleted
+        .select_from(Job)
+        .where(
+            Job.owner_id == uuid.UUID(principal.sub),
+            Job.kind == PROCESS_KIND,
+            Job.created_at >= since,
+        )
     )
     if (recent or 0) >= settings.max_courses_per_day:
         # Protects the free LLM daily budget (spec risk table: daily lesson quota per user).
@@ -114,10 +129,7 @@ async def upload_course(
     if (file.content_type or "").split(";")[0].strip().lower() not in PDF_TYPES:
         raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Only PDF files are accepted")
     scores = _parse_scores(mi_scores)
-    data = await _read_capped(file, settings.max_upload_bytes)
-    if not data or not looks_like_pdf(data):
-        # The declared MIME type is client-controlled; the magic bytes are what count.
-        raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "File is not a PDF")
+    await _check_file(file, settings.max_upload_bytes)
 
     groups: list[list[float]] = []
     if scores is None and class_id is not None:
@@ -127,11 +139,11 @@ async def upload_course(
             if len(found.groups) > 1:
                 groups = [validate_profile(g) for g in found.groups]
     elif scores is None:
-        own = await caller.my_profile()
         scores = validate_profile(own) if own else None
     if scores is None:
         scores = list(DEFAULT_PROFILE)
-    filename = PurePath((file.filename or "course.pdf").replace("\\", "/")).name[:255]
+    sent_name = (file.filename or "course.pdf").replace("\\", "/").replace("\x00", "")
+    filename = PurePath(sent_name).name[:255]
     course = Course(
         id=uuid.uuid4(),
         owner_id=uuid.UUID(principal.sub),
@@ -143,18 +155,11 @@ async def upload_course(
         groups=groups,
     )
     session.add(course)
-    session.add(
-        CourseFile(
-            course_id=course.id,
-            filename=filename,
-            size_bytes=len(data),
-            sha256=sha256(data).hexdigest(),
-            data=data,
-        )
-    )
+    await session.flush()
+    await files.save(session, course.id, filename, file)
     job = jobqueue.enqueue(
         session,
-        JOB_KIND,
+        PROCESS_KIND,
         course.owner_id,
         {"course_id": str(course.id)},
         max_attempts=settings.job_max_attempts,

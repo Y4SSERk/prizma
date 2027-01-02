@@ -26,6 +26,10 @@ class CourseNotFound(Exception):
     pass
 
 
+class TooManyExams(Exception):
+    """The lesson had its share of exams today."""
+
+
 class CourseNotReady(Exception):
     pass
 
@@ -147,6 +151,8 @@ class ServiceClients:
                 raise CourseNotFound
             if resp.status_code == 409:
                 raise CourseNotReady
+            if resp.status_code == 429:
+                raise TooManyExams
             resp.raise_for_status()
         except httpx.HTTPError as exc:
             log.warning("content-service call failed", extra={"error": repr(exc)[:200]})

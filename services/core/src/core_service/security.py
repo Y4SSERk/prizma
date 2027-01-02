@@ -1,9 +1,11 @@
 """Password hashing (argon2id), RS256 access tokens, opaque refresh tokens and API keys."""
 
+import asyncio
 import hashlib
 import secrets
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -33,6 +35,21 @@ def verify_password(password_hash: str | None, password: str) -> bool:
         return _hasher.verify(password_hash or _DUMMY_HASH, password) and password_hash is not None
     except (VerifyMismatchError, VerificationError, InvalidHashError):
         return False
+
+
+# Argon2 is slow on purpose: off the event loop, or a burst of sign-ups stops every other request.
+# Two at a time bounds its memory (19 MiB each) as well as its CPU.
+_hashing = ThreadPoolExecutor(max_workers=2, thread_name_prefix="argon2")
+
+
+async def hash_password_async(password: str) -> str:
+    return await asyncio.get_running_loop().run_in_executor(_hashing, hash_password, password)
+
+
+async def verify_password_async(password_hash: str | None, password: str) -> bool:
+    return await asyncio.get_running_loop().run_in_executor(
+        _hashing, verify_password, password_hash, password
+    )
 
 
 def sha256_hex(value: str) -> str:

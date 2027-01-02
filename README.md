@@ -36,6 +36,7 @@ make up                # https://localhost:8443
 make service-keys up   # the services' own API keys, once; renew them every 90 days
 make smoke             # MI test, upload, lesson, quiz, next level, class, erasure
 make gate-classroom    # a class of 30: groups, an exam, the dashboard (uses the LLM)
+make load-test         # 50 learners at once (use the mock LLM: infra/k8s/ci/mock_llm.py)
 ```
 
 The browser warns about the certificate: it comes from Caddy's own local authority. Create teachers

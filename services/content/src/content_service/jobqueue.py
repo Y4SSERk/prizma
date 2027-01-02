@@ -15,6 +15,9 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from content_service.models import Job, JobStatus
 
+PROCESS_KIND = "process_course"  # one per upload
+ERASED = "erased"
+
 
 def _now() -> datetime:
     return datetime.now(UTC)
@@ -88,7 +91,7 @@ async def renew(session: AsyncSession, job_ids: Collection[uuid.UUID]) -> set[uu
 async def complete(session: AsyncSession, job_id: uuid.UUID, result: dict[str, Any]) -> None:
     await session.execute(
         update(Job)
-        .where(Job.id == job_id)
+        .where(Job.id == job_id, Job.status == JobStatus.RUNNING)  # not when erased meanwhile
         .values(
             status=JobStatus.SUCCEEDED,
             result=result,
@@ -109,7 +112,9 @@ async def fail(session: AsyncSession, job: Job, error: str, *, retryable: bool =
         values |= {"status": JobStatus.QUEUED, "run_after": _now() + backoff}
     else:
         values |= {"status": JobStatus.FAILED, "finished_at": _now()}
-    await session.execute(update(Job).where(Job.id == job.id).values(**values))
+    await session.execute(
+        update(Job).where(Job.id == job.id, Job.status == JobStatus.RUNNING).values(**values)
+    )
     await session.commit()
     return retry
 
@@ -124,7 +129,7 @@ async def defer(
     """Put a job back for later without spending an attempt (e.g. the LLM quota is used up)."""
     await session.execute(
         update(Job)
-        .where(Job.id == job.id)
+        .where(Job.id == job.id, Job.status == JobStatus.RUNNING)
         .values(
             status=JobStatus.QUEUED,
             attempts=Job.attempts - 1,

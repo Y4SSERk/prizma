@@ -1,7 +1,11 @@
+import asyncio
 import json
 import uuid
 
+import httpx
 import pytest
+
+from content_service.uploads import Busy, UploadGate
 
 
 async def test_health(api):
@@ -142,3 +146,98 @@ async def test_level_pending_while_course_is_analysed(api, sample_pdf):
     )
     assert r.status_code == 202
     assert r.json()["status"] == "pending" and r.json()["job_ids"] == []  # nothing queued yet
+
+
+# --- abuse (OWASP API4: resource consumption) ------------------------------------------------
+
+
+class Unread(httpx.AsyncByteStream):
+    """A body that fails the test when the server starts to receive it."""
+
+    async def __aiter__(self):
+        raise AssertionError("the body was read")
+        yield b""
+
+
+@pytest.mark.parametrize(
+    ("role", "size", "status"),
+    [
+        (None, 1000, 401),
+        ("admin", 1000, 403),
+        ("student", None, 411),
+        ("student", -5, 411),
+        ("student", 10**12, 413),
+    ],
+)
+async def test_a_file_is_refused_before_it_is_received(api, role, size, status):
+    headers = {"content-type": "multipart/form-data; boundary=x"}
+    if role:
+        headers |= api.bearer(api.token(role))
+    if size:
+        headers["content-length"] = str(size)
+    r = await api.client.post("/courses", headers=headers, content=Unread())
+    assert r.status_code == status
+
+
+async def test_deleting_a_course_does_not_give_an_upload_back(api, sample_pdf, settings):
+    token = api.token()
+    for _ in range(settings.max_courses_per_day):
+        made = (await api.upload(token, sample_pdf)).json()
+        gone = await api.client.delete(f"/courses/{made['course_id']}", headers=api.bearer(token))
+        assert gone.status_code == 204
+    assert (await api.upload(token, sample_pdf)).status_code == 429
+    job = (await api.client.get(f"/jobs/{made['job_id']}", headers=api.bearer(token))).json()
+    assert job["status"] == "failed"  # and no worker takes it
+
+
+async def test_an_erased_account_cannot_upload(api, core, sample_pdf):
+    owner = str(uuid.uuid4())
+    core.erased.add(owner)
+    for form in ({}, {"mi_scores": json.dumps([0.5] * 9)}, {"class_id": str(uuid.uuid4())}):
+        r = await api.upload(api.token(sub=owner), sample_pdf, **form)
+        assert r.status_code == 401, form
+
+
+@pytest.mark.parametrize(
+    "form",
+    [
+        {"title": "a\x00b"},
+        {"mi_scores": "[" * 50_000},
+        {"mi_scores": "[Infinity,0,0,0,0,0,0,0,0]"},
+        {"mi_scores": "[NaN,0,0,0,0,0,0,0,0]"},
+    ],
+)
+async def test_unusable_text_is_a_422(api, sample_pdf, form):
+    assert (await api.upload(api.token(), sample_pdf, **form)).status_code == 422
+
+
+async def test_uploads_take_turns_when_they_do_not_fit_together():
+    gate, order = UploadGate(at_once=100), []
+    users = [uuid.uuid4() for _ in range(3)]
+    release = asyncio.Event()
+
+    async def send(n: int, size: int) -> None:
+        async with gate.room(users[n], size):
+            order.append(n)
+            await release.wait()
+
+    tasks = [asyncio.create_task(send(n, size)) for n, size in enumerate((80, 90, 10))]
+    await asyncio.sleep(0.1)
+    assert order == [0]  # the small one waits its turn: a large one is not kept out for ever
+    with pytest.raises(Busy):
+        async with gate.room(users[0], 1):  # one file at a time for each user
+            pass
+    release.set()
+    await asyncio.gather(*tasks)
+    assert order == [0, 1, 2] and gate.taken == 0
+
+
+async def test_an_upload_does_not_wait_for_ever():
+    gate = UploadGate(at_once=100, patience=0.1)
+    async with gate.room(uuid.uuid4(), 100):
+        with pytest.raises(Busy):
+            async with gate.room(uuid.uuid4(), 1):
+                pass
+    async with gate.room(uuid.uuid4(), 500):  # larger than the gate: alone, but not refused
+        assert gate.taken == 500
+    assert gate.taken == 0

@@ -299,6 +299,69 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
 - One worker slot is kept for reading new uploads, so a PDF never waits behind long lesson jobs, and
   erasing a course stops its running job instead of spending more tokens on it.
 
+## D29 · Security review (week 14)
+
+Every endpoint was read against the OWASP API Security Top 10 (2023), then attacked on the running
+stack. Each fix has a test.
+
+| Risk | Found | Now |
+| --- | --- | --- |
+| API1 Object access | Nothing: owner, class member and teacher are checked everywhere | - |
+| API2 Authentication | An erased account could still upload for up to 15 minutes | Every upload asks core whether the account exists |
+| API3 Object properties | 422 answers repeated the input, passwords included. Database errors in the log quoted their data | Neither does |
+| API4 Resource use | **One 50 MB PDF took Postgres past its memory and stopped the whole site** | Files are stored in pieces of 1 MB |
+| | 50 MB uploads were received before the caller was known | Token, role and size are checked first; 64 MB in flight, one upload per user |
+| | Sign-ups without limit; hashing 200 passwords stopped every other request for 8 s | 60 per address in 10 minutes; hashing runs on two threads of its own |
+| | Deleting a course gave the day's upload back, and deleting an exam the day's exam | Both are counted on rows that stay until the account is erased |
+| API5 Functions | Admin rights were read from the token, so a former admin kept them for 15 minutes | Read from the account |
+| API6 Business flows | Nothing new: see the accepted risks | - |
+| API7 Server-side requests | None: no endpoint takes a URL | - |
+| API8 Configuration | API descriptions were public; personal answers had no cache rule; slow connections stayed open | Hidden; `no-store`; timeouts |
+| API9 Inventory | `/metrics`, `/internal` and their spellings are all refused | - |
+| API10 Other APIs | Model output is checked before use (D5, D27) | - |
+| Input | NaN, half characters, NUL and very deep JSON gave a 500 | 422 |
+
+- **Also found:** Caddy counts an MB as a million bytes, so files of 48.6 to 50 MB were refused. That
+  had hidden the Postgres failure above.
+- **Accepted:** anyone can sign up as a teacher; signing up with a known address says so (409); many
+  accounts together can use up the free AI quota, after which the local model writes (D27); an access
+  token stays valid for up to 15 minutes for reading.
+- **Login limit** (specification changed, owner's decision): it was 5 a minute per address, which
+  kept out a class that signs in from one school network. Now each account allows 5 wrong passwords a
+  minute, known or not, and an address 60 logins. The price: one address can try 60 accounts a
+  minute instead of 5, and someone who knows an address can keep its owner from signing in while
+  they go on guessing. People already signed in are not affected.
+
+## D30 · Fifty learners at once (week 14)
+
+`make load-test`: 50 learners read, take quizzes and review through Caddy, 10 of them upload a PDF
+of their own in the first seconds, a click every 2.5 to 7.5 s. The mock LLM answers, so this is our
+own code. The app, the database and the 50 learners share one 4-core laptop.
+
+| Run | Requests | p95, all | p95 after the first 20 s | Failed |
+| --- | --- | --- | --- | --- |
+| A click every 0.5 to 2.5 s, before the changes | 2,054 | 2,310 ms | not recorded | 1 |
+| The same, after the first changes | 2,790 | 930 ms | not recorded | 1 |
+| A click every 2.5 to 7.5 s, final build | 1,379 | 788 ms | **101 ms** | 0 |
+| The same, the laptop slowed by heat | - | 1,563 ms | 1,409 ms | 6 |
+| A click every 0.5 to 2.5 s, final build, slowed by heat | 1,478 | 3,459 ms | 2,748 ms | 20 |
+
+The speed of this laptop changes by a factor of two to four when it is hot: a plain counting loop
+shows the same swing. Two runs compare only when that loop takes the same time in both. The old
+build was not measured at the calmer pace.
+
+
+- **What was slow:** the embedding and NLI models took every core while lessons were checked. They
+  now run one at a time on two threads, which costs them nothing (32 chunks: 3.8 s with two threads
+  or four), and the containers people wait for come first when the CPU is full.
+- **Per request:** uvloop and httptools (new dependencies: less CPU for the same work), one query
+  instead of four to check class access, an index for the jobs of a course.
+- **Failures in the hot runs** are calls between core and content that pass the 2 s limit of the
+  specification. `HTTP_TIMEOUT_SECONDS` raises it; the default is unchanged.
+- **Steadier:** core ran out of its 160 MB and restarted under load, so it has 256 MB.
+- **Left:** while everybody arrives and ten lessons are written, pages take longer than 200 ms. A
+  stack sampler found no code that blocks: the CPU is full.
+
 ## Measured against the acceptance targets
 
 On the development laptop (i5-8365U, 8 GB for Docker), 2027-01-01. "Mock" is the kind cluster with
@@ -308,6 +371,7 @@ a mock LLM: it shows what our own code costs, not what a learner waits with a re
 | --- | --- | --- |
 | First 3 formats of a 30-page PDF in < 60 s | 34 pages: 7.8 s with quota left, 61.8 s with the main model's daily quota used up (before D21). Scan of 11 pages with the mock: 13.1 s | Only with quota left |
 | An opened level in < 20 s | 52.5 s for a script that answers the first quiz at once, so the minute's quota is still in use. Learner-first calls and fewer rewrites came after that run and are not measured yet. Mock: 0.6 s | **No** |
+| API p95 under 200 ms, 50 learners | 101 ms once everybody has arrived, 788 ms with the first 20 s. Missed when the laptop is hot (D30) | **Only once settled** |
 | A re-upload costs 0 tokens | 0 calls, all formats from the cache | Yes |
 | Teacher, class code, shared lesson | Smoke test, Compose and kind | Yes |
 | Bad tokens, roles, owners and reused refresh tokens refused | Tests and smoke test | Yes |

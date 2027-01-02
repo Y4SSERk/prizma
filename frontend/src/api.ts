@@ -104,8 +104,12 @@ export const api = {
   send: async (path: string): Promise<void> => {
     await request(path, json("POST"));
   },
-  upload: async <T>(path: string, form: FormData): Promise<T> =>
-    (await request(path, { method: "POST", body: form })).json(),
+  /** A file with an expired token is refused before it is received, which a browser can report as
+   * a lost connection. A small request first renews the token. */
+  upload: async <T>(path: string, form: FormData): Promise<T> => {
+    await request("/core/auth/me");
+    return (await request(path, { method: "POST", body: form })).json();
+  },
   remove: async (path: string, body?: unknown): Promise<void> => {
     await request(path, json("DELETE", body));
   },

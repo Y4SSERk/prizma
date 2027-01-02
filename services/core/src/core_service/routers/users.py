@@ -8,8 +8,7 @@ from core_service.deps import ClientsDep, CurrentUser, SettingsDep
 from core_service.models import Role, User
 from core_service.routers.auth import clear_refresh_cookie
 from core_service.schemas import DeleteAccountIn, UserOut
-from core_service.security import verify_password
-from prizma_common.auth import CurrentPrincipal
+from core_service.security import verify_password_async
 
 router = APIRouter(prefix="/users", tags=["users"])
 
@@ -26,7 +25,7 @@ async def delete_account(
 
     Courses go first: if content-service is down nothing is deleted, so no orphans are left.
     """
-    if not verify_password(user.password_hash, body.password):
+    if not await verify_password_async(user.password_hash, body.password):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Wrong password")
     try:
         await clients.erase_owner(user.id)
@@ -42,10 +41,10 @@ async def delete_account(
 
 
 @router.get("/{user_id}", response_model=UserOut)
-async def get_user(user_id: uuid.UUID, principal: CurrentPrincipal, session: SessionDep) -> User:
+async def get_user(user_id: uuid.UUID, caller: CurrentUser, session: SessionDep) -> User:
     # Ownership check (BOLA, OWASP API #1): only the user themself or an admin.
     # Non-admins get 403 before any lookup, so they cannot probe which ids exist.
-    if principal.role != Role.ADMIN and principal.sub != str(user_id):
+    if caller.role != Role.ADMIN and caller.id != user_id:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Not allowed")
     user = await session.get(User, user_id)
     if user is None:

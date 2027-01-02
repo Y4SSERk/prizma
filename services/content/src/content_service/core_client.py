@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 import httpx
+from fastapi import HTTPException
 
 log = logging.getLogger(__name__)
 
@@ -43,6 +44,8 @@ class CoreClient:
             )
             if resp.status_code == 404:
                 return None
+            if resp.status_code == 401:  # the account was erased or closed: its token lives on
+                raise HTTPException(401, "Invalid or expired token")
             resp.raise_for_status()
             return resp.json()
         except (httpx.HTTPError, ValueError) as exc:

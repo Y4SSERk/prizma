@@ -10,7 +10,7 @@ class InferenceSettings(PrizmaSettings):
 
     # Pretrained int8 ONNX models: <dir>/embedder and <dir>/nli (scripts/fetch_models.py).
     pretrained_dir: Path = Path("models")
-    onnx_threads: int = 4
+    onnx_threads: int = 2  # per model; the rest of the CPU answers people
 
     # Volume: predictions.db (SQLite, WAL) and the local copy of promoted models.
     data_dir: Path = Path("data/inference")

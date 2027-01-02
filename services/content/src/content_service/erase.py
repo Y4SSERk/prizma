@@ -3,10 +3,11 @@
 import uuid
 from collections.abc import Sequence
 
-from sqlalchemy import ColumnElement, delete, exists, or_, select
+from sqlalchemy import ColumnElement, delete, exists, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from content_service.models import AdaptedOutput, Course, Job, LLMCacheEntry, Section
+from content_service.jobqueue import ERASED, PROCESS_KIND
+from content_service.models import AdaptedOutput, Course, Job, JobStatus, LLMCacheEntry, Section
 
 
 async def erase_courses(session: AsyncSession, where: ColumnElement[bool]) -> int:
@@ -17,8 +18,12 @@ async def erase_courses(session: AsyncSession, where: ColumnElement[bool]) -> in
         select(Section.text_hash, Section.reuse_hash).where(Section.course_id.in_(ids))
     )
     hashes = {h for row in rows for h in row if h}
+    jobs = Job.payload["course_id"].astext.in_([str(i) for i in ids])
+    await session.execute(delete(Job).where(jobs, Job.kind != PROCESS_KIND))
+    # That a file was uploaded counts for the daily limit, or deleting would give it back. The row
+    # says nothing about the file, and goes with the account.
     await session.execute(
-        delete(Job).where(Job.payload["course_id"].astext.in_([str(i) for i in ids]))
+        update(Job).where(jobs).values(status=JobStatus.FAILED, last_error=ERASED, result=None)
     )
     await session.execute(delete(Course).where(Course.id.in_(ids)))  # cascades to the rest
     await _erase_formats(session, list(hashes))

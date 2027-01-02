@@ -266,3 +266,16 @@ def test_reworded_questions_are_dropped():
     assert len(kept) == 4 and all("number" in q.stem for q in kept)
     with pytest.raises(ValueError):
         validate({"questions": copies}, 1, seen)
+
+
+async def test_a_lesson_has_five_exams_a_day(api, shared, work, keys):
+    cid, class_id, *_ = shared
+    await work()
+    exams = [sub() for _ in range(6)]
+    codes = []
+    for exam in (*exams, exams[0]):
+        r = await api.client.post(
+            "/internal/exams", json=order(cid, class_id, exam, "data"), headers=KEY
+        )
+        codes.append(r.status_code)
+    assert codes == [202] * 5 + [429, 202]  # the first one may still be asked for again

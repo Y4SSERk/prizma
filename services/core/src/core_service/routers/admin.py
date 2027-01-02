@@ -5,20 +5,27 @@ from typing import Annotated
 from fastapi import APIRouter, Depends, HTTPException, Response, status
 
 from core_service.db import SessionDep
-from core_service.deps import SettingsDep
-from core_service.models import ApiKey, Role
+from core_service.deps import CurrentUser, SettingsDep
+from core_service.models import ApiKey, Role, User
 from core_service.schemas import ApiKeyCreated, ApiKeyIn
 from core_service.security import new_api_key, sha256_hex
-from prizma_common.auth import Principal, require_role
 
 router = APIRouter(prefix="/admin", tags=["admin"])
 
-AdminPrincipal = Annotated[Principal, Depends(require_role(Role.ADMIN))]
+
+async def _admin(user: CurrentUser) -> User:
+    """By the account, not by the token: a former admin stops being one at once."""
+    if user.role != Role.ADMIN:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Insufficient role")
+    return user
+
+
+Admin = Annotated[User, Depends(_admin)]
 
 
 @router.post("/api-keys", status_code=status.HTTP_201_CREATED, response_model=ApiKeyCreated)
 async def create_api_key(
-    body: ApiKeyIn, admin: AdminPrincipal, session: SessionDep, settings: SettingsDep
+    body: ApiKeyIn, admin: Admin, session: SessionDep, settings: SettingsDep
 ) -> ApiKeyCreated:
     raw = new_api_key(settings.api_key_env)
     key = ApiKey(
@@ -28,7 +35,7 @@ async def create_api_key(
         prefix=raw[: len(f"pk_{settings.api_key_env}_") + 6],
         scopes=sorted({s.value for s in body.scopes}),
         expires_at=datetime.now(UTC) + timedelta(days=body.expires_in_days),
-        created_by=uuid.UUID(admin.sub),
+        created_by=admin.id,
     )
     session.add(key)
     await session.commit()
@@ -43,7 +50,7 @@ async def create_api_key(
 
 
 @router.delete("/api-keys/{key_id}", status_code=status.HTTP_204_NO_CONTENT)
-async def revoke_api_key(key_id: uuid.UUID, admin: AdminPrincipal, session: SessionDep) -> Response:
+async def revoke_api_key(key_id: uuid.UUID, admin: Admin, session: SessionDep) -> Response:
     key = await session.get(ApiKey, key_id)
     if key is None:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "API key not found")

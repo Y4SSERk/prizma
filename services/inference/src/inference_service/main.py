@@ -4,9 +4,7 @@ import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 
-from fastapi import FastAPI, Request
-from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse
+from fastapi import FastAPI
 
 from inference_service.config import InferenceSettings
 from inference_service.monitoring import MonitoringState
@@ -29,12 +27,6 @@ async def _every(seconds: float, action: Callable[[], Awaitable[object]]) -> Non
             await action()
         except Exception:
             log.exception("background refresh failed")
-
-
-async def _validation_error(_: Request, exc: RequestValidationError) -> JSONResponse:
-    """422 without echoing the input: it can be NaN (not JSON) or course text."""
-    errors = [{k: e[k] for k in ("type", "loc", "msg")} for e in exc.errors()]
-    return JSONResponse({"detail": errors}, status_code=422)
 
 
 def create_app(settings: InferenceSettings | None = None) -> FastAPI:
@@ -93,7 +85,6 @@ def create_app(settings: InferenceSettings | None = None) -> FastAPI:
     app = FastAPI(title="Prizma inference-service", version="0.2.0", lifespan=lifespan)
     for name in ("embedder", "nli", "prediction_log", "registry", "monitoring"):
         setattr(app.state, name, None)
-    app.add_exception_handler(RequestValidationError, _validation_error)
     instrument_app(app, settings.service_name)
     app.include_router(router)
     app.include_router(admin_router)

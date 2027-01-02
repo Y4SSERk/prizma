@@ -7,6 +7,7 @@ from core_service.assessment import build_assessment_graph
 from core_service.clients import ServiceClients
 from core_service.config import CoreSettings, get_settings
 from core_service.db import make_engine, make_sessionmaker
+from core_service.login_limit import LoginLimit
 from core_service.routers import (
     admin,
     api_keys,
@@ -71,6 +72,7 @@ def create_app(settings: CoreSettings | None = None) -> FastAPI:
         lifespan=lifespan,
     )
     init_auth_state(app, settings)
+    app.state.login_limit = LoginLimit()
     instrument_app(app, settings.service_name)
     for router in (
         ops.router,
