@@ -246,7 +246,7 @@ class FakeServices:
         if last == "review":
             self.records = items
             if self.half_life is None:
-                return httpx.Response(503)
+                return httpx.Response(404)
             days = [{"id": "0" * 32, "half_life_days": self.half_life} for _ in items]
             return httpx.Response(200, json={"model_version": "1", "predictions": days})
         if last == "grade":

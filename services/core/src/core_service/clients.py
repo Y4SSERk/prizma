@@ -212,6 +212,8 @@ class ServiceClients:
                 json={"items": [{"right": r, "wrong": w} for r, w in records]},
                 headers=self.headers,
             )
+            if resp.status_code == httpx.codes.NOT_FOUND:  # no model promoted: nothing is wrong
+                raise ServiceUnavailable("review model")
             resp.raise_for_status()
             return [float(p["half_life_days"]) for p in resp.json()["predictions"]]
         except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:

@@ -64,7 +64,9 @@ async def test_a_key_and_a_model_are_needed(app, client, path):
     simulated = READER | {"X-Simulation": "true"}
     assert (await client.post(path, json=GOOD[path], headers=simulated)).status_code == 403
     app.state.registry.models.clear()
-    assert (await client.post(path, json=GOOD[path], headers=READER)).status_code == 503
+    # Without a review model core-service keeps fixed intervals: no failure, so no alert either.
+    missing = 404 if path == "/predict/review" else 503
+    assert (await client.post(path, json=GOOD[path], headers=READER)).status_code == missing
 
 
 @pytest.mark.parametrize(

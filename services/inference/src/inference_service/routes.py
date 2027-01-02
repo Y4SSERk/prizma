@@ -226,8 +226,8 @@ async def predict_review(
 ) -> ReviewTimesOut:
     """How long a learner will remember each concept: its half-life in days."""
     model = registry.models.get(REVIEW)
-    if model is None:
-        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "no review model promoted yet")
+    if model is None:  # not a failure: core-service then uses fixed intervals, at every quiz
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no review model promoted yet")
     x = np.array([reviews.features(i.right, i.wrong) for i in body.items], dtype=np.float32)
     days, ms = await _timed(REVIEW, model.version, model.predict, x)
     results = [round(float(d), 4) for d in days[:, 0]]
