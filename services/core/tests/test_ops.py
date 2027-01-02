@@ -46,7 +46,7 @@ def test_alembic_has_single_head():
     from alembic.script import ScriptDirectory
 
     script = ScriptDirectory.from_config(alembic_config("postgresql+asyncpg://unused"))
-    assert script.get_heads() == ["0002"]
+    assert script.get_heads() == ["0003"]
 
 
 def test_cli_rejects_short_password(monkeypatch, capsys):

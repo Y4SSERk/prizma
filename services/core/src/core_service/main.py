@@ -7,7 +7,17 @@ from core_service.assessment import build_assessment_graph
 from core_service.clients import ServiceClients
 from core_service.config import CoreSettings, get_settings
 from core_service.db import make_engine, make_sessionmaker
-from core_service.routers import admin, api_keys, auth, classes, learning, mi_test, ops, users
+from core_service.routers import (
+    admin,
+    api_keys,
+    auth,
+    classes,
+    exams,
+    learning,
+    mi_test,
+    ops,
+    users,
+)
 from core_service.security import SigningKeys, TokenIssuer
 from prizma_common.auth import JWTVerifier, StaticKeyProvider
 from prizma_common.http import make_http_client
@@ -71,6 +81,7 @@ def create_app(settings: CoreSettings | None = None) -> FastAPI:
         mi_test.router,
         classes.router,
         learning.router,
+        exams.router,
     ):
         app.include_router(router)
     return app

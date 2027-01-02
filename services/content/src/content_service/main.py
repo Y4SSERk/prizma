@@ -8,7 +8,7 @@ from fastapi import FastAPI
 from content_service.config import ContentSettings, get_settings
 from content_service.core_client import CoreClient
 from content_service.db import make_engine, make_sessionmaker
-from content_service.routers import courses, jobs, lessons, ops, quizzes
+from content_service.routers import courses, exams, jobs, lessons, ops, quizzes
 from prizma_common.apikeys import KeyStore
 from prizma_common.auth import JWKSKeyProvider, JWTVerifier
 from prizma_common.http import make_http_client
@@ -64,6 +64,7 @@ def create_app(
         lessons.router,
         quizzes.router,
         quizzes.internal_router,
+        exams.router,
         jobs.router,
     ):
         app.include_router(router)

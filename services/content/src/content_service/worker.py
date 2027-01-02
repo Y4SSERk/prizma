@@ -152,13 +152,21 @@ class Worker:
                 self.inference,
                 job.payload.get("sections"),
                 job.payload.get("reading"),
+                job.payload.get("intelligences"),
             )
         if job.kind == QUIZ_KIND:
             level = job.payload.get("level")
             if level not in LEVELS:
                 raise PdfRejected("quiz job without a valid level")
+            exam = job.payload.get("exam_id")
             return await process_quiz(
-                self.sessionmaker, self.llm, self.cache, course_id, level, self.inference
+                self.sessionmaker,
+                self.llm,
+                self.cache,
+                course_id,
+                level,
+                self.inference,
+                uuid.UUID(exam) if exam else None,
             )
         raise PdfRejected(f"unknown job kind {job.kind!r}")
 

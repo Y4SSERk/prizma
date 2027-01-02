@@ -25,6 +25,7 @@ from sqlalchemy import (
     Uuid,
     false,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import ARRAY, JSONB
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column
@@ -77,6 +78,11 @@ class Course(Base):
     page_count: Mapped[int | None] = mapped_column(Integer, nullable=True)
     mi_scores: Mapped[list[float]] = mapped_column(ARRAY(Float))
     top_intelligences: Mapped[list[str]] = mapped_column(ARRAY(String(32)))
+    # Class lessons: the mean profile of each group of students (F17), the largest first, as the
+    # class was at upload. Empty: everyone reads top_intelligences.
+    groups: Mapped[list[list[float]]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb"), default=list
+    )
     # Which path produced the concepts: primary LLM, fallback LLM, or text analysis only.
     concept_source: Mapped[str | None] = mapped_column(String(16), nullable=True)
     error: Mapped[str | None] = mapped_column(Text, nullable=True)
@@ -254,11 +260,25 @@ class LLMCacheEntry(Base):
 
 
 class Quiz(Base):
-    """One multiple-choice quiz per course and DIKW level (F11)."""
+    """Multiple-choice questions of one course and DIKW level: the practice quiz (F11), or the
+    questions of an exam (F19), which only core-service can read."""
 
     __tablename__ = "quizzes"
     __table_args__ = (
-        UniqueConstraint("course_id", "dikw_level", name="uq_quizzes_course_id_level"),
+        Index(
+            "uq_quizzes_practice",
+            "course_id",
+            "dikw_level",
+            unique=True,
+            postgresql_where=text("exam_id IS NULL"),
+        ),
+        Index(
+            "uq_quizzes_exam",
+            "exam_id",
+            "dikw_level",
+            unique=True,
+            postgresql_where=text("exam_id IS NOT NULL"),
+        ),
         CheckConstraint(
             "dikw_level IN ('data', 'information', 'knowledge', 'wisdom')", name="dikw_level"
         ),
@@ -267,6 +287,8 @@ class Quiz(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     course_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("courses.id", ondelete="CASCADE"))
     dikw_level: Mapped[str] = mapped_column(String(16))
+    # The exam's id in core-service; NULL for the practice quiz.
+    exam_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, nullable=True)
     model: Mapped[str] = mapped_column(String(64))
     created_at: Mapped[datetime] = _ts(server_default=func.now())
 

@@ -8,9 +8,12 @@ import {
   INTELLIGENCES,
   intelligence,
   isLevel,
+  localInput,
   pages,
   rayWidth,
   tableRows,
+  timeLeft,
+  topThree,
 } from "./learning";
 
 describe("rayWidth", () => {
@@ -121,5 +124,27 @@ describe("levels read ahead of time", () => {
   it("lists them in words", () => {
     expect(levelList(["data"])).toBe("Data");
     expect(levelList(["data", "information", "knowledge"])).toBe("Data, Information and Knowledge");
+  });
+});
+
+describe("deadlines and groups", () => {
+  it("says how long is left in the largest unit that fits", () => {
+    const now = Date.parse("2027-01-01T12:00:00Z");
+    const left = (iso: string) => timeLeft(iso, now);
+    expect(left("2027-01-08T12:00:00Z")).toBe("7 days");
+    expect(left("2027-01-02T13:00:00Z")).toBe("25 hours");
+    expect(left("2027-01-01T13:30:00Z")).toBe("90 minutes");
+    expect(left("2027-01-01T12:01:30Z")).toBe("1 minute");
+    expect(left("2027-01-01T11:00:00Z")).toBe("less than a minute");
+  });
+
+  it("writes a date field the browser reads back as the same minute", () => {
+    const date = new Date(2027, 5, 1, 9, 5);
+    expect(new Date(localInput(date)).getTime()).toBe(date.getTime());
+  });
+
+  it("names a group by its strongest ways of learning, ties in the lessons' order", () => {
+    const scores = [0.5, 0.5, 0.9, 0.1, 0.5, 0.8, 0.1, 0.1, 0.1];
+    expect(topThree(scores).map((i) => i.id)).toEqual(["spatial", "interpersonal", "linguistic"]);
   });
 });

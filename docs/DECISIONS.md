@@ -174,7 +174,6 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
 
 - **Feast:** first to go under the spec's buffer rule. Both sides import the same feature code from
   `prizma-common`, which is the main thing Feast would have guaranteed.
-- **Demo video:** not recorded.
 
 ## D19 · `json` instead of `orjson` (week 9)
 
@@ -207,6 +206,44 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
 - The prompt asks for 3 to 5 blocks and 100 to 170 words. A format under 40 words, from a section
   that has more to say, is written once more and the better one is kept.
 
+## D22 · Class groups (week 10)
+
+- **Spec:** GMM, k from 1 to 3 by BIC. **Built:** the same, with spherical components, written on
+  numpy in inference-service. scikit-learn and scipy would add far more to the image than these 100
+  lines; a test compares the two.
+- **Two more rules.** A group has at least 3 students, and the silhouette must reach 0.35. BIC alone
+  split most simulated classes that had no groups, and a needless split costs up to three times the
+  tokens. With the rule about one class of 30 in twelve is still split for nothing; groups 0.3 apart
+  on the 0 to 1 scale are found.
+- **Each profile is compared with its own mean taken out.** Lessons follow what someone prefers, so
+  a student who rates everything high does not form a group with others who do.
+- **The course keeps the groups of the day it was uploaded.** A student reads with the group nearest
+  to their profile, found at each request. Someone who joins later or retakes the test needs nothing
+  recomputed, and nobody's group is stored.
+- A format two groups share is written once. At upload each group gets its first three sections; a
+  deeper level is written only for the groups that open it.
+
+## D23 · Exams (week 11)
+
+- **New questions, not the practice quiz:** that quiz shows its answers. The exam prompt lists the
+  questions already asked and a near copy is dropped. The practice quiz is always written first, so
+  it can never repeat an exam.
+- **The teacher reads the questions before publishing** and may leave some out: an LLM wrote them.
+- Publishing copies the questions into core-service. A class sitting an exam then does not depend on
+  content-service, and nothing can change under it.
+- One attempt, questions in a different order for each student, scores and answers only after the
+  deadline plus one minute for slow connections. A blank counts as wrong. The answers update mastery
+  at once, so a student can see on the progress page which concepts moved before the deadline.
+- **Measured** with a class of 30 handing in at the same second, 18 questions each, on the
+  development laptop: 95% wait less than 1.6 to 2.3 s, depending on the run (3.5 s before the answers were saved in one
+  statement). `make gate-classroom` checks it stays under 5 s.
+- A class can start 5 exams a day: each costs up to 8 LLM calls.
+
+## D24 · The teacher's dashboard (week 11)
+
+- It covers the lessons shared with the class. What students do with their own PDFs stays theirs.
+- "Needs help" is a mean mastery under 0.6, the same mark that sends a learner back to the lesson.
+
 ## Measured against the acceptance targets
 
 On the development laptop (i5-8365U, 8 GB for Docker), 2027-01-01. "Mock" is the kind cluster with
@@ -223,7 +260,7 @@ a mock LLM: it shows what our own code costs, not what a learner waits with a re
 | Models beat their baselines | DIKW 0.546 against 0.387 (labels by an LLM, see D12), KT AUC 0.758 against 0.620 | Yes |
 | Promote and rollback live within 60 s | 22 s and 19 s. The drill set the alias by hand to an identical copy, because the gate refuses a model that is not better | Yes |
 | Drift simulation fires both alerts | Both fire in Prometheus and Grafana; usual traffic fires none | Yes |
-| CI on every PR in < 5 min, CD to kind | kind smoke test passes on the laptop. The workflows have not run on GitHub yet | **Not measured** |
+| CI on every PR in < 5 min, CD to kind | CI takes 70 to 90 s on GitHub. CD runs only after a merge to main: its kind smoke test passes on the laptop | **CD not run yet** |
 | `app` profile <= 1.5 GB RAM | About 0.75 GB | Yes |
 | <= 35K tokens per 30-page lesson | 34 pages, 8 of 10 sections, 3 levels on the first ones: about 105K, 35K of it cached prompt. The run rewrote far more formats than the rule does now; not measured since | **No** |
 | >= 95% NLI pass rate on the golden set | 22 of 24 formats (92%) on the first 2 of 9 golden PDFs; the quota ended there | **Not yet** |

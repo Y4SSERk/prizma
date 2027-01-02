@@ -6,7 +6,8 @@ tables. Nothing is remembered: a student who is removed loses the lessons at onc
 
 import logging
 import uuid
-from typing import Any
+from dataclasses import dataclass
+from typing import Any, Literal
 
 import httpx
 
@@ -15,6 +16,18 @@ log = logging.getLogger(__name__)
 
 class CoreUnavailable(Exception):
     pass
+
+
+@dataclass(frozen=True, slots=True)
+class ClassAccess:
+    role: Literal["teacher", "student"]
+    profile: list[float] | None  # the caller's own MI profile
+
+
+@dataclass(frozen=True, slots=True)
+class ClassProfile:
+    scores: list[float]  # the class average
+    groups: list[list[float]]  # mean profile of each group, the largest first
 
 
 class CoreClient:
@@ -36,16 +49,18 @@ class CoreClient:
             log.warning("core-service call failed", extra={"path": path, "error": repr(exc)[:200]})
             raise CoreUnavailable(path) from exc
 
-    async def class_role(self, class_id: uuid.UUID, authorization: str) -> str | None:
-        """ "teacher", "student", or None when the caller is not in the class."""
+    async def class_access(self, class_id: uuid.UUID, authorization: str) -> ClassAccess | None:
+        """None when the caller is not in the class."""
         data = await self._get(f"/classes/{class_id}", authorization)
         if data is None:
             return None
-        return "teacher" if data["is_teacher"] else "student"
+        return ClassAccess("teacher" if data["is_teacher"] else "student", data.get("my_scores"))
 
-    async def class_profile(self, class_id: uuid.UUID, authorization: str) -> list[float] | None:
+    async def class_profile(self, class_id: uuid.UUID, authorization: str) -> ClassProfile | None:
         data = await self._get(f"/classes/{class_id}/profile", authorization)
-        return None if data is None else data["scores"]
+        if data is None:
+            return None
+        return ClassProfile(data["scores"], [g["scores"] for g in data.get("groups", [])])
 
     async def my_profile(self, authorization: str) -> list[float] | None:
         """None while the learner has not taken the MI test."""

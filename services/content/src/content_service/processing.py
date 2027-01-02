@@ -43,6 +43,7 @@ from content_service.pipeline.generate import (
 )
 from content_service.pipeline.llm import LLMClient, LLMUnavailable
 from content_service.pipeline.quiz import CONCEPTS, QuizConcept, generate_quiz
+from content_service.pipeline.routing import top_intelligences
 
 log = logging.getLogger(__name__)
 
@@ -51,11 +52,16 @@ GENERATE_KIND = "generate_formats"
 QUIZ_KIND = "generate_quiz"
 UPLOAD_LEVELS = ["data", "information"]
 PROMPT_CONCEPTS = 20
+MAX_SEEN = 36  # earlier questions an exam must not repeat: three quizzes of twelve
 READ_AHEAD = 2  # sections written beyond the one being read
 
 
 def generate_payload(
-    course_id: uuid.UUID, levels: list[str], sections: list[int], reading: int
+    course_id: uuid.UUID,
+    levels: list[str],
+    sections: list[int],
+    reading: int,
+    intelligences: list[str],
 ) -> dict[str, Any]:
     """Data and Information always go together: one call then reads the section once for both."""
     if set(levels) & set(UPLOAD_LEVELS):
@@ -65,6 +71,7 @@ def generate_payload(
         "levels": list(levels),
         "sections": sections,
         "reading": reading,  # the section someone is waiting for
+        "intelligences": intelligences,
     }
 
 
@@ -75,6 +82,17 @@ class RetryLater(Exception):
         super().__init__(f"LLM unavailable, retry in {seconds:.0f}s")
         self.seconds = seconds
         self.result = result
+
+
+def split_by_group(course: Course) -> list[list[str]]:
+    """The formats to write for each group, without those an earlier group already gets."""
+    seen: set[str] = set()
+    parts = []
+    for wanted in [top_intelligences(g) for g in course.groups] or [course.top_intelligences]:
+        if new := [i for i in wanted if i not in seen]:
+            parts.append(new)
+            seen.update(new)
+    return parts
 
 
 async def set_course_status(
@@ -158,15 +176,19 @@ async def process_course(
             )
             for sec in sections
         )
-        owner_id = await session.scalar(select(Course.owner_id).where(Course.id == course_id))
-        follow_up = jobqueue.enqueue(
-            session,
-            GENERATE_KIND,
-            owner_id,
-            generate_payload(
-                course_id, UPLOAD_LEVELS, [s.ord for s in sections[: READ_AHEAD + 1]], 0
-            ),
-        )
+        course = await session.get_one(Course, course_id)
+        owner_id = course.owner_id
+        first = [s.ord for s in sections[: READ_AHEAD + 1]]
+        # One job per class group, the largest first; a format two groups share is written once.
+        follow_ups = [
+            jobqueue.enqueue(
+                session,
+                GENERATE_KIND,
+                owner_id,
+                generate_payload(course_id, UPLOAD_LEVELS, first, 0, intelligences),
+            )
+            for intelligences in split_by_group(course)
+        ]
         if concepts:  # the first quiz is ready by the time the first formats are read
             jobqueue.enqueue(
                 session, QUIZ_KIND, owner_id, {"course_id": str(course_id), "level": "data"}
@@ -188,7 +210,7 @@ async def process_course(
         "chunks": len(state["chunks"]),
         "concepts": len(concepts),
         "sections": len(sections),
-        "generate_job_id": str(follow_up.id),
+        "generate_job_id": str(follow_ups[0].id),
         "prerequisites": sum(len(c.prerequisites) for c in concepts),
         "concept_source": state["concept_source"],
         "llm": state.get("llm"),
@@ -246,6 +268,7 @@ async def generate_formats(
     inference: InferenceClient | None = None,
     wanted: list[int] | None = None,
     reading: int | None = None,
+    intelligences: list[str] | None = None,
 ) -> dict[str, Any]:
     """``wanted``: section numbers (default: all). ``reading``: the one a learner waits for; it is
     embedded and written before anything is done for the others."""
@@ -254,6 +277,7 @@ async def generate_formats(
         course, sections, _ = await load_sections(session, course_id)
     if not sections:
         raise LookupError(f"course {course_id} has no sections yet")
+    formats = intelligences or list(course.top_intelligences)
     todo = [s for s in sections if wanted is None or s.ord in wanted]
     urgent = [s for s in todo if s.ord == reading]
     graph = build_generation_graph(generator)
@@ -277,7 +301,7 @@ async def generate_formats(
                 "sections": [
                     replace(s, urgent=s.ord == reading) for s in current if s.ord in names
                 ],
-                "intelligences": list(course.top_intelligences),
+                "intelligences": formats,
                 "levels": levels,
                 "concepts": concepts,
                 "results": [],
@@ -290,7 +314,7 @@ async def generate_formats(
             metrics.FIRST_CONTENT.observe(waited.total_seconds())
     summary = {
         "levels": levels,
-        "intelligences": list(course.top_intelligences),
+        "intelligences": formats,
         **summarize(results),
         **annotations,
         **problems,
@@ -347,23 +371,52 @@ async def process_quiz(
     course_id: uuid.UUID,
     level: str,
     inference: InferenceClient | None = None,
+    exam_id: uuid.UUID | None = None,
 ) -> dict[str, Any]:
+    """The practice quiz of a level, or with ``exam_id`` questions nobody has seen yet.
+
+    An exam needs the practice quiz first: written later, it could ask the same questions, and it
+    shows the answers. Anyone with the same PDF gets the same practice quiz from the cache.
+    """
+    if exam_id is not None:
+        await process_quiz(sessionmaker, llm, cache, course_id, level, inference)
     start = time.perf_counter()
     async with sessionmaker() as session:
         exists = await session.scalar(
-            select(Quiz.id).where(Quiz.course_id == course_id, Quiz.dikw_level == level)
+            select(Quiz.id).where(
+                Quiz.course_id == course_id,
+                Quiz.dikw_level == level,
+                Quiz.exam_id.is_(None) if exam_id is None else Quiz.exam_id == exam_id,
+            )
         )
         concepts = await load_quiz_concepts(session, course_id)
+        seen = list(
+            await session.scalars(
+                select(QuizQuestion.stem)
+                .join(Quiz, Quiz.id == QuizQuestion.quiz_id)
+                .where(Quiz.course_id == course_id, Quiz.dikw_level == level)
+                .order_by(Quiz.created_at.desc(), QuizQuestion.ord)
+                .limit(MAX_SEEN)
+            )
+        )
     if exists is not None:
         return {"quiz_id": str(exists), "level": level, "already_there": True}
     if not concepts:
         raise LookupError(f"course {course_id} has no concepts to ask about")
     try:
-        made = await generate_quiz(llm, cache, level, concepts, inference)
+        made = await generate_quiz(
+            llm, cache, level, concepts, inference, avoid=seen if exam_id else ()
+        )
     except LLMUnavailable as exc:
         raise RetryLater(max(30.0, exc.retry_after or 60.0), {"error": str(exc)[:300]}) from exc
     async with sessionmaker() as session, session.begin():
-        quiz = Quiz(id=uuid.uuid4(), course_id=course_id, dikw_level=level, model=made.model)
+        quiz = Quiz(
+            id=uuid.uuid4(),
+            course_id=course_id,
+            dikw_level=level,
+            exam_id=exam_id,
+            model=made.model,
+        )
         session.add(quiz)
         await session.flush()
         session.add_all(

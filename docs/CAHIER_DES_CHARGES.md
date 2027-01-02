@@ -393,6 +393,8 @@ The full version is the 9-week MVP followed by three 2-week increments; each sta
 | 12–13 | Assessment depth | Open-answer grader, remediation agent, half-life regression replaces Leitner, SSE job progress | Grader and half-life model beat their baselines and pass promotion gates |
 | 14–15 | Validation and release | MI pilot (n ≥ 200), EFA → CFA, load test (50 users), OWASP API Top 10 review, golden set grown to 25 PDFs, docs, demo | Release: v1.0 tagged, full acceptance passed |
 
+**Status (2027-01-01):** weeks 1–11 are built. Results and differences from this document are in [DECISIONS.md](DECISIONS.md).
+
 No increment adds infrastructure: a new model enters through DVC + MLflow + promotion gates, a new feature through a PR with tests.
 
 ## 12. Risks and acceptance criteria

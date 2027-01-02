@@ -145,7 +145,7 @@ async def test_class_role_when_core_is_down(core, api):
     http = httpx.AsyncClient(transport=httpx.MockTransport(core.handler))
     core.down = True
     with pytest.raises(CoreUnavailable):
-        await CoreClient(http, "http://core.test").class_role(class_id, f"Bearer {api.token()}")
+        await CoreClient(http, "http://core.test").class_access(class_id, f"Bearer {api.token()}")
 
 
 # --- erasure -------------------------------------------------------------------------------------

@@ -268,6 +268,7 @@ class FakeCore:
         self.teachers: dict[str, str] = {}  # class id -> teacher
         self.members: dict[str, set[str]] = {}
         self.class_profiles: dict[str, list[float]] = {}
+        self.class_groups: dict[str, list[list[float]]] = {}
         self.profiles: dict[str, list[float]] = {}
         self.unlocked = {"data", "information"}
         self.keys: dict[str, list[str]] = {}  # raw key -> scopes
@@ -304,9 +305,16 @@ class FakeCore:
             if sub != self.teachers.get(cid) and sub not in self.members.get(cid, ()):
                 return httpx.Response(404)
             if len(rest) == 1:
-                return httpx.Response(200, json={"is_teacher": sub == self.teachers[cid]})
+                mine = {
+                    "is_teacher": sub == self.teachers[cid],
+                    "my_scores": self.profiles.get(sub),
+                }
+                return httpx.Response(200, json=mine)
             scores = self.class_profiles.get(cid)
-            return httpx.Response(200, json={"scores": scores}) if scores else httpx.Response(404)
+            if scores is None:
+                return httpx.Response(404)
+            groups = [{"scores": g} for g in self.class_groups.get(cid, [scores])]
+            return httpx.Response(200, json={"scores": scores, "groups": groups})
         if root == "mi-test":
             scores = self.profiles.get(sub)
             if scores is None:
@@ -454,12 +462,15 @@ class FakeLLM:
     @staticmethod
     def _quiz(user: str) -> dict:
         questions = []
+        seen = user.count("\n- ")  # an exam lists the questions it must not repeat
         for n, name in re.findall(r'<concept n="(\d+)" name="([^"]+)">', user):
             for i in range(3):
                 questions.append(
                     {
                         "concept": int(n),
-                        "stem": f"Question {i} about {name}: which one is right?",
+                        "stem": f"New{seen} question{seen} {i} on{seen} {name}?"
+                        if seen
+                        else f"Question {i} about {name}: which one is right?",
                         "answer": f"right {name}",
                         "distractors": [f"wrong {name} {k}" for k in "abc"],
                         "explanation": f"The course says so about {name}.",

@@ -57,6 +57,43 @@ export const STEP_TEXT: Record<NextStep, string> = {
   advance: "Mastered",
 };
 
+/** "Friday 3 April, 14:30" in the reader's own time zone. */
+export const moment = (iso: string) =>
+  new Date(iso).toLocaleString(undefined, {
+    weekday: "long",
+    day: "numeric",
+    month: "long",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+
+/** The value of a datetime-local field: local time without a zone. */
+export function localInput(date: Date): string {
+  const shifted = new Date(date.getTime() - date.getTimezoneOffset() * 60_000);
+  return shifted.toISOString().slice(0, 16);
+}
+
+/** "2 days", "3 hours", "12 minutes": the largest unit that fits, rounded down. */
+export function timeLeft(iso: string, now = Date.now()): string {
+  const minutes = Math.floor((Date.parse(iso) - now) / 60_000);
+  if (minutes < 1) return "less than a minute";
+  const [n, unit] =
+    minutes >= 2880
+      ? [Math.floor(minutes / 1440), "day"]
+      : minutes >= 120
+        ? [Math.floor(minutes / 60), "hour"]
+        : [minutes, "minute"];
+  return `${n} ${unit}${n === 1 ? "" : "s"}`;
+}
+
+/** The three strongest ways of learning in a profile, as the lessons use them. */
+export function topThree(scores: number[]): Intelligence[] {
+  return INTELLIGENCES.map((item, n) => ({ item, score: scores[n] ?? 0 }))
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 3)
+    .map(({ item }) => item);
+}
+
 export const percent = (value: number) => `${Math.round(value * 100)}%`;
 
 /** Thickness of a ray: a strong score clearly stands out, a weak one is still visible. */

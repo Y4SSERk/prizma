@@ -36,6 +36,21 @@ def validate_profile(scores: Sequence[float]) -> list[float]:
     return out
 
 
+def nearest_group(profile: Sequence[float] | None, groups: Sequence[Sequence[float]]) -> int:
+    """The group whose preferences are closest. Each profile is compared with its own mean taken
+    out, as the groups were made; a student without a profile reads with the largest group."""
+    if profile is None or not groups:
+        return 0
+
+    def shape(scores: Sequence[float]) -> list[float]:
+        mean = sum(scores) / len(scores)
+        return [s - mean for s in scores]
+
+    own = shape(profile)
+    gaps = [sum((a - b) ** 2 for a, b in zip(own, shape(g), strict=True)) for g in groups]
+    return gaps.index(min(gaps))
+
+
 def top_intelligences(scores: Sequence[float], k: int = 3) -> list[str]:
     profile = validate_profile(scores)
     ranked = sorted(range(len(profile)), key=lambda i: (-profile[i], i))

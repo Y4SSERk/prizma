@@ -132,3 +132,25 @@ class MonitoringIn(_In):
 class ReloadOut(BaseModel):
     reloaded: bool
     versions: dict[str, str]
+
+
+Share = Annotated[float, Field(ge=0, le=1, allow_inf_nan=False)]
+
+
+class GroupsIn(_In):
+    """One MI profile per student: 9 scores in [0, 1]. Who they are is not sent."""
+
+    profiles: list[Annotated[list[Share], Field(min_length=9, max_length=9)]] = Field(
+        min_length=1, max_length=500
+    )
+
+
+class ProfileGroup(BaseModel):
+    members: list[int]  # positions in the request
+    scores: list[float]  # mean profile
+
+
+class GroupsOut(BaseModel):
+    groups: list[ProfileGroup]  # the largest first
+    bic: list[float]  # for 1, 2, 3 groups
+    silhouette: float | None

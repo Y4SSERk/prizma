@@ -4,10 +4,9 @@ from fastapi import APIRouter, HTTPException, Response, status
 
 from core_service.clients import ServiceUnavailable
 from core_service.db import SessionDep
-from core_service.deps import CurrentUser, SettingsDep
+from core_service.deps import ClientsDep, CurrentUser, SettingsDep
 from core_service.models import Role, User
 from core_service.routers.auth import clear_refresh_cookie
-from core_service.routers.learning import ClientsDep
 from core_service.schemas import DeleteAccountIn, UserOut
 from core_service.security import verify_password
 from prizma_common.auth import CurrentPrincipal
