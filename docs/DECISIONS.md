@@ -278,7 +278,7 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
   course's other concepts. A meaning must be supported by a passage that names the concept. Never
   for an exam, which has to be the same quality for everyone.
 - **Order.** The model uses the whole CPU, so one call runs at a time: the page being read first,
-  then the quiz, then the other sections.
+  then the concepts and the quiz, then the other sections.
 - **Measured** with every hosted call refused, 11-page PDF: first page after 58 to 138 s, quiz of 10
   questions after 158 s. Turn it off with `LOCAL_DRAFTS=false`.
 
@@ -298,10 +298,11 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
 - **Time, without the AI** (worker container, i5-8365U): 0.02 to 0.6 s for typed courses, 2 s for 512
   pages, 0.7 to 1 s per scanned page. Other Tesseract settings were no faster, and more pages at once
   do not fit in the worker's memory.
-- **The first lesson does not wait for the concepts.** Choosing them takes an LLM call of 3 to 8 s.
-  The lesson starts as soon as the text is there, with the key phrases found in it as a guide, and
-  both calls run side by side.
-- **The file is deleted once the course is ready**: only its text is used afterwards.
+- **The course opens once its text is stored**, about a second after the upload. Choosing the concepts
+  takes an LLM call of 3 to 8 s, or 20 to 60 s on the local model, and the first lesson does not need
+  it: key phrases found in the text guide it, and both calls run side by side. A quiz asked for
+  before the concepts are there waits for them.
+- **The file is deleted once the concepts are chosen**: only its text is used afterwards.
 - One worker slot is kept for reading new uploads, so a PDF never waits behind long lesson jobs, and
   erasing a course stops its running job instead of spending more tokens on it.
 
