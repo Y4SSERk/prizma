@@ -101,11 +101,12 @@ kt-data:            ## Download ASSISTments 2009 (64 MB) for knowledge tracing
 grade-data:         ## Download the scored short answers (1.5 MB) for the grader
 	uv run python -m prizma_ml.grade fetch
 
-review-data:        ## Thin the Duolingo log, downloaded by hand: make review-data FILE=learning_traces.13m.csv.gz
+review-data:        ## Thin the Duolingo log (downloaded by hand) and train on it: make review-data FILE=learning_traces.13m.csv.gz
 	uv run python -m prizma_ml.review thin "$(FILE)"
+	uv run dvc --cd ml repro review_train
 
 train:              ## Run the DVC pipeline (validate, split, train, compare with baselines)
-	uv run dvc --cd ml repro
+	uv run dvc --cd ml repro train kt_train grade_train
 
 register:           ## Log the trained model to MLflow as @challenger: make register MODEL=kt
 	uv run python -m prizma_ml.registry register --model $(MODEL)
