@@ -22,6 +22,7 @@ from core_service.clients import (
     QuizQuestion,
     ServiceClients,
     ServiceUnavailable,
+    TooManyExams,
 )
 from core_service.db import SessionDep
 from core_service.deps import ClientsDep, CurrentUser, GraphDep, SettingsDep
@@ -51,6 +52,12 @@ BLANK = -1
 
 def _missing() -> HTTPException:
     return HTTPException(status.HTTP_404_NOT_FOUND, "Exam not found")
+
+
+def _too_many() -> HTTPException:
+    return HTTPException(
+        status.HTTP_429_TOO_MANY_REQUESTS, f"At most {DRAFTS_PER_DAY} new exams a day per class"
+    )
 
 
 def _unavailable() -> HTTPException:
@@ -132,6 +139,8 @@ async def _write(exam: Exam, clients: ServiceClients) -> None:
         raise HTTPException(
             status.HTTP_409_CONFLICT, "The lesson is still being read, try again in a minute"
         ) from None
+    except TooManyExams:
+        raise _too_many() from None
     except ServiceUnavailable:
         raise _unavailable() from None
 
@@ -151,9 +160,7 @@ async def create_exam(
         .where(Exam.class_id == class_id, Exam.created_at > now - timedelta(days=1))
     )
     if (recent or 0) >= DRAFTS_PER_DAY:
-        raise HTTPException(
-            status.HTTP_429_TOO_MANY_REQUESTS, f"At most {DRAFTS_PER_DAY} new exams a day per class"
-        )
+        raise _too_many()
     exam = Exam(
         id=uuid.uuid4(),
         class_id=class_id,

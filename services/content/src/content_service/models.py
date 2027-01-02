@@ -101,6 +101,17 @@ class CourseFile(Base):
     filename: Mapped[str] = mapped_column(String(255))
     size_bytes: Mapped[int] = mapped_column(Integer)
     sha256: Mapped[str] = mapped_column(String(64), index=True)
+
+
+class FilePart(Base):
+    """A piece of a ``CourseFile``: see ``files.py``."""
+
+    __tablename__ = "file_parts"
+
+    course_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("course_files.course_id", ondelete="CASCADE"), primary_key=True
+    )
+    n: Mapped[int] = mapped_column(Integer, primary_key=True)
     data: Mapped[bytes] = mapped_column(LargeBinary)
 
 
@@ -168,6 +179,12 @@ class Job(Base):
     __table_args__ = (
         CheckConstraint("status IN ('queued', 'running', 'succeeded', 'failed')", name="status"),
         Index("ix_jobs_status_run_after", "status", "run_after"),
+        Index(
+            "ix_jobs_payload",
+            "payload",
+            postgresql_using="gin",
+            postgresql_ops={"payload": "jsonb_path_ops"},
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)

@@ -4,6 +4,7 @@ Caddy does not route /internal. Exam questions are new ones: the practice quiz s
 """
 
 import uuid
+from datetime import UTC, datetime, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy import select
@@ -27,6 +28,8 @@ from content_service.schemas import ConceptRef, CourseKey, ExamIn, ExamQuestion,
 from prizma_common.apikeys import require_key
 
 router = APIRouter(prefix="/internal", tags=["internal"])
+
+EXAMS_PER_DAY = 5  # per lesson; each costs up to eight calls of the free LLM quota
 
 
 @router.get(
@@ -78,6 +81,16 @@ async def write_exam(body: ExamIn, session: SessionDep) -> dict[str, int]:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "Course not found")
     if course.status != CourseStatus.READY:
         raise HTTPException(status.HTTP_409_CONFLICT, "The lesson is not ready yet")
+    today = select(Job.payload["exam_id"].astext).where(
+        Job.kind == QUIZ_KIND,
+        Job.payload.contains({"course_id": str(course.id)}),
+        Job.payload.has_key("exam_id"),
+        Job.created_at > datetime.now(UTC) - timedelta(days=1),
+    )
+    exams = set(await session.scalars(today))
+    # Counted here too: in core, deleting an exam gives its place back.
+    if str(body.exam_id) not in exams and len(exams) >= EXAMS_PER_DAY:
+        raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "Too many exams today")
     written = set(
         await session.scalars(select(Quiz.dikw_level).where(Quiz.exam_id == body.exam_id))
     )

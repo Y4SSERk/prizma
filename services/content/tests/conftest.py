@@ -274,6 +274,7 @@ class FakeCore:
         self.unlocked = {"data", "information"}
         self.keys: dict[str, list[str]] = {}  # raw key -> scopes
         self.calls: list[str] = []
+        self.erased: set[str] = set()  # accounts
 
     def add_class(self, teacher: str, *students: str) -> str:
         cid = str(uuid.uuid4())
@@ -300,6 +301,8 @@ class FakeCore:
             )
         token = request.headers["authorization"].removeprefix("Bearer ")
         sub = jwt.decode(token, options={"verify_signature": False})["sub"]
+        if sub in self.erased:
+            return httpx.Response(401)
         _, root, *rest = path.split("/")
         if root == "classes":
             cid = rest[0]

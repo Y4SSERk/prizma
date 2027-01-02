@@ -20,11 +20,17 @@ EMBEDDER_VERSION = "all-MiniLM-L6-v2-quint8@1110a243/w256"
 NLI_VERSION = "nli-MiniLM2-L6-H768-quint8@b95119ce"
 NLI_LABELS = ("contradiction", "entailment", "neutral")
 
+# One run at a time over both models: bounded memory, and the other services keep their share of
+# the CPU while lessons are checked. A run takes milliseconds, so nobody waits for a whole batch.
+_one_at_a_time = threading.Lock()
+
 
 def make_session(path: Path, threads: int) -> ort.InferenceSession:
     options = ort.SessionOptions()
     options.intra_op_num_threads = threads
     options.inter_op_num_threads = 1
+    # By default idle threads spin between two runs, and take the CPU from the other services.
+    options.add_session_config_entry("session.intra_op.allow_spinning", "0")
     # The arena keeps the largest input ever seen allocated; the container has 448 MB in all.
     options.enable_cpu_mem_arena = False
     return ort.InferenceSession(str(path), options, providers=["CPUExecutionProvider"])
@@ -40,14 +46,13 @@ class _Encoder:
         self.tokenizer = tokenizer.compile()
         self.session = make_session(directory / MODEL_FILE, threads)
         self.inputs = {i.name for i in self.session.get_inputs()}
-        self.lock = threading.Lock()  # one run at a time: bounded memory, no CPU contention
 
     def run(self, ids: Sequence[int]) -> np.ndarray:
         row = np.array([ids], dtype=np.int64)
         feed = {"input_ids": row, "attention_mask": np.ones_like(row)}
         if "token_type_ids" in self.inputs:
             feed["token_type_ids"] = np.zeros_like(row)
-        with self.lock:
+        with _one_at_a_time:
             return self.session.run(None, feed)[0][0]
 
 

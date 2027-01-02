@@ -1,13 +1,16 @@
 import asyncio
 import random
 import uuid
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
+from io import BytesIO
 
 import httpx
 import pytest
+from fastapi import UploadFile
 from sqlalchemy import select, update
 
-from content_service import jobqueue
+from content_service import files, jobqueue
 from content_service.cache import DbCache
 from content_service.erase import erase_courses
 from content_service.models import AdaptedOutput, Course, CourseFile, Job, LLMCacheEntry
@@ -248,9 +251,7 @@ async def test_retry_is_idempotent(api, sample_pdf, worker_factory, sessionmaker
     async with sessionmaker() as s:  # the PDF is not kept once everything is taken out of it
         course_id = uuid.UUID(body["course_id"])
         assert await s.get(CourseFile, course_id) is None
-        s.add(
-            CourseFile(course_id=course_id, filename="a", size_bytes=1, sha256="a", data=sample_pdf)
-        )
+        await files.save(s, course_id, "a", UploadFile(BytesIO(sample_pdf), size=len(sample_pdf)))
         await s.commit()
     # A second run over the same course (e.g. a retry after a crash) replaces, never duplicates.
     await process_course(sessionmaker, worker.graph, uuid.UUID(body["course_id"]), 10)
@@ -294,7 +295,8 @@ async def test_course_erased_while_its_job_runs(
     worker._execute = erase_during
     await worker.run_once()
     worker._execute = run
-    assert await session.scalar(select(Job).where(Job.id == uuid.UUID(body["job_id"]))) is None
+    left = list(await session.scalars(select(Job)))  # the upload still counts for the day
+    assert [(str(j.id), j.status, j.result) for j in left] == [(body["job_id"], "failed", None)]
     assert await session.get(AdaptedOutput, "e" * 64) is None  # nothing of the PDF is left
     assert not [r for r in caplog.records if r.levelname in ("WARNING", "ERROR")]
 
@@ -429,6 +431,15 @@ async def test_erasing_a_course_stops_its_running_job(
     monkeypatch.setattr("content_service.worker.BEAT_SECONDS", 0.05)
     _, body = await _upload(api, sample_pdf)
     worker = worker_factory()
+    turn = asyncio.Lock()
+
+    @asynccontextmanager
+    async def one_at_a_time():
+        """The tests share one connection, where the savepoints of two sessions must not mix."""
+        async with turn, sessionmaker() as s:
+            yield s
+
+    worker.sessionmaker = one_at_a_time
     started, ended = asyncio.Event(), []
 
     async def waits_for_quota(job, course_id):
@@ -444,7 +455,7 @@ async def test_erasing_a_course_stops_its_running_job(
     await started.wait()
     await asyncio.sleep(0.2)
     assert ended == []  # the job goes on while its course is there
-    async with sessionmaker() as other:
+    async with one_at_a_time() as other:
         await erase_courses(other, Course.id == uuid.UUID(body["course_id"]))
         await other.commit()
     assert await asyncio.wait_for(run, 30) is True

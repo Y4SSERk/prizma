@@ -19,7 +19,7 @@ from typing import Any
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from content_service import jobqueue, metrics
+from content_service import files, jobqueue, metrics
 from content_service.annotate import annotate_course
 from content_service.cache import Cache
 from content_service.changes import announce
@@ -55,7 +55,7 @@ from content_service.pipeline.routing import top_intelligences
 
 log = logging.getLogger(__name__)
 
-JOB_KIND = "process_course"
+JOB_KIND = jobqueue.PROCESS_KIND
 GENERATE_KIND = "generate_formats"
 QUIZ_KIND = "generate_quiz"
 EXPLAIN_KIND = "explain_concept"
@@ -126,9 +126,7 @@ async def process_course(
 ) -> dict[str, Any]:
     start = time.perf_counter()
     async with sessionmaker() as session:
-        data = await session.scalar(
-            select(CourseFile.data).where(CourseFile.course_id == course_id)
-        )
+        data = await files.load(session, course_id)
         if data is None:
             raise LookupError(f"course {course_id} has no file")
         await set_course_status(session, course_id, CourseStatus.PROCESSING)

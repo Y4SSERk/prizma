@@ -53,3 +53,15 @@ it("gives readable errors for proxy pages and validation errors", async () => {
   expect(await api.errorText(reply(422, { detail: [{ msg: "Too short" }] }))).toBe("Too short");
   expect(await api.errorText(new Response("", { status: 502 }))).toMatch(/Try again/);
 });
+
+it("renews the sign-in before it sends a file", async () => {
+  answer = (path, init) =>
+    path.endsWith("/auth/refresh")
+      ? reply(200, { access_token: "new" })
+      : bearer(init) === "Bearer new"
+        ? reply(200, { job_id: "1" })
+        : reply(401);
+  expect(await api.api.upload("/content/courses", new FormData())).toEqual({ job_id: "1" });
+  const uploads = calls.filter(([path]) => path.endsWith("/courses"));
+  expect(uploads.map(([, init]) => bearer(init))).toEqual(["Bearer new"]); // sent once
+});

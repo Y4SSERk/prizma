@@ -146,17 +146,25 @@ async def join_class(body: JoinIn, user: CurrentUser, session: SessionDep) -> Cl
 @router.get("/{class_id}", response_model=ClassDetail)
 async def get_class(class_id: uuid.UUID, user: CurrentUser, session: SessionDep) -> ClassDetail:
     """Also content-service's access check, made with the caller's own token."""
-    room = await session.get(Classroom, class_id)
-    if room is None:
-        raise _not_found()
-    if room.teacher_id != user.id:
-        if not await is_in_class(class_id, user.id, session):
-            raise _not_found()
-        count = await _member_count(class_id, session)
-        mine = await session.get(MIProfile, user.id)
-        return ClassDetail(
-            **_class_out(room, user, count).model_dump(), my_scores=mine.scores if mine else None
+    # One query: every page of a shared lesson asks this.
+    members_of = select(func.count()).where(Membership.class_id == class_id).scalar_subquery()
+    found = (
+        await session.execute(
+            select(Classroom, Membership.user_id, members_of, MIProfile.scores)
+            .outerjoin(
+                Membership, (Membership.class_id == Classroom.id) & (Membership.user_id == user.id)
+            )
+            .outerjoin(MIProfile, MIProfile.user_id == user.id)
+            .where(Classroom.id == class_id)
         )
+    ).first()
+    if found is None:
+        raise _not_found()
+    room, member, count, scores = found
+    if room.teacher_id != user.id:
+        if member is None:
+            raise _not_found()
+        return ClassDetail(**_class_out(room, user, count).model_dump(), my_scores=scores)
     rows = await session.execute(
         select(User.id, User.email, Membership.joined_at, MIProfile.user_id.is_not(None))
         .join(Membership, Membership.user_id == User.id)

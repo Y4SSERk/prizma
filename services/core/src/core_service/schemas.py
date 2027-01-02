@@ -6,13 +6,14 @@ from pydantic import AwareDatetime, BaseModel, ConfigDict, EmailStr, Field, fiel
 
 from core_service.learning import NextStep
 from core_service.models import ApiKeyScope
+from prizma_common.inputs import PlainStr
 
 
 class RegisterIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: EmailStr
-    password: str = Field(min_length=10, max_length=128)
+    password: PlainStr = Field(min_length=10, max_length=128)
     # Admins are never self-registered: they are created with `python -m core_service.cli`.
     role: Literal["teacher", "student"]
 
@@ -26,7 +27,7 @@ class LoginIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     email: EmailStr
-    password: str = Field(min_length=1, max_length=128)
+    password: PlainStr = Field(min_length=1, max_length=128)
 
     @field_validator("email")
     @classmethod
@@ -52,7 +53,7 @@ class UserOut(BaseModel):
 class ApiKeyIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    name: str = Field(min_length=1, max_length=100)
+    name: PlainStr = Field(min_length=1, max_length=100)
     scopes: list[ApiKeyScope] = Field(min_length=1)
     expires_in_days: int = Field(default=90, ge=1, le=365)
 
@@ -88,7 +89,7 @@ Level = Literal["data", "information", "knowledge", "wisdom"]
 class DeleteAccountIn(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    password: str = Field(min_length=1, max_length=128)
+    password: PlainStr = Field(min_length=1, max_length=128)
 
 
 # --- MI test ---------------------------------------------------------------------------------
@@ -127,7 +128,7 @@ class MIProfileOut(BaseModel):
 class ClassIn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
-    name: str = Field(min_length=1, max_length=100)
+    name: PlainStr = Field(min_length=1, max_length=100)
 
 
 class JoinIn(BaseModel):
@@ -293,7 +294,7 @@ class ExamIn(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
 
     course_id: uuid.UUID
-    title: str = Field(min_length=1, max_length=200)
+    title: PlainStr = Field(min_length=1, max_length=200)
     levels: list[Level] = Field(min_length=1, max_length=4)
 
 

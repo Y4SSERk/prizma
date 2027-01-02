@@ -187,6 +187,11 @@ async def get_current_principal(
 CurrentPrincipal = Annotated[Principal, Depends(get_current_principal)]
 
 
+async def authenticate(request: Request) -> Principal:
+    """The same check outside a dependency: before the body of the request is read."""
+    return await get_current_principal(await _bearer(request), get_verifier(request))
+
+
 def require_role(*roles: str) -> Callable[..., Awaitable[Principal]]:
     """Dependency factory: ``Depends(require_role("teacher", "admin"))``."""
     if not roles:

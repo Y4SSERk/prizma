@@ -6,6 +6,7 @@ from fastapi import APIRouter, FastAPI, Response
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
+from prizma_common.inputs import refuse_cleanly
 from prizma_common.logging import RequestLogMiddleware
 
 REQUESTS = Counter(
@@ -66,7 +67,8 @@ async def metrics() -> Response:
 
 
 def instrument_app(app: FastAPI, service: str) -> None:
-    """Add access logging, Prometheus metrics and the /metrics route to an app."""
+    """Add access logging, Prometheus metrics, the /metrics route and clean 422s to an app."""
     app.add_middleware(PrometheusMiddleware, service=service)
     app.add_middleware(RequestLogMiddleware)
     app.include_router(metrics_router)
+    refuse_cleanly(app)

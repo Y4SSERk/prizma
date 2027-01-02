@@ -315,7 +315,8 @@ class Worker:
 
     async def _stop_if_erased(self, session: AsyncSession, job_id: uuid.UUID) -> None:
         """A job that just ended is not "running" any more either, but it is still there."""
-        gone = await session.scalar(select(Job.id).where(Job.id == job_id)) is None
+        row = (await session.execute(select(Job.last_error).where(Job.id == job_id))).first()
+        gone = row is None or row.last_error == jobqueue.ERASED
         if gone and (task := self.tasks.get(job_id)) is not None:
             task.cancel()
 

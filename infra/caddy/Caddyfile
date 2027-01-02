@@ -2,12 +2,33 @@
 {
 	order rate_limit before basic_auth
 	skip_install_trust
+	# A connection that sends nothing, or a trickle, is closed.
+	servers {
+		timeouts {
+			read_header 10s
+			read_body 5m
+		}
+	}
 }
 
 (service_defaults) {
-	# For Prometheus and for the other services on the internal network, never public.
-	@internal path /metrics /internal/* /api-keys/active
+	# For Prometheus and for the other services on the internal network, never public. Nor is the
+	# description of the API: developers read it on the service itself.
+	@internal path /metrics /metrics/ /internal/* /api-keys/active /api-keys/active/ /docs /docs/* /redoc /redoc/ /openapi.json /openapi.json/
 	respond @internal 404
+	# Answers are personal: no cache keeps them unless the service says so.
+	header ?Cache-Control "no-store"
+}
+
+# More than a school behind one address needs, less than a flood.
+(fair_share) {
+	rate_limit {
+		zone {args[0]} {
+			key {remote_host}
+			events 6000
+			window 1m
+		}
+	}
 }
 
 {$SITE_ADDRESS:localhost:8443} {
@@ -32,22 +53,52 @@
 				events 5
 				window 1m
 			}
+			# A class signs up in one lesson, from one address. Hashing a password is costly.
+			zone register {
+				match {
+					method POST
+					path /auth/register
+				}
+				key {remote_host}
+				events 60
+				window 10m
+			}
+			# Asks for the password: not a way to guess it.
+			zone erase {
+				match {
+					method DELETE
+					path /users/me
+				}
+				key {remote_host}
+				events 10
+				window 1m
+			}
 		}
+		import fair_share core
 		import service_defaults
+		request_body {
+			max_size 1MB
+		}
 		reverse_proxy core:8000
 	}
 
 	handle_path /api/content/* {
+		import fair_share content
 		import service_defaults
-		# 50 MB PDF + multipart overhead; the service enforces the exact limit.
+		# 50 MB PDF + multipart overhead; the service enforces the exact limit. MiB: to Caddy, an MB
+		# is a million bytes, and a file just under the limit would be refused.
 		request_body {
-			max_size 51MB
+			max_size 51MiB
 		}
 		reverse_proxy content:8000
 	}
 
 	handle_path /api/inference/* {
+		import fair_share inference
 		import service_defaults
+		request_body {
+			max_size 4MB
+		}
 		reverse_proxy inference:8000
 	}
 
