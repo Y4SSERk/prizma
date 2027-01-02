@@ -12,6 +12,7 @@ import logging
 import time
 import uuid
 from collections import Counter
+from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from typing import Any
@@ -72,8 +73,10 @@ def generate_payload(
     sections: list[int],
     reading: int,
     intelligences: list[str],
+    concepts: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Data and Information always go together: one call then reads the section once for both."""
+    """Data and Information always go together: one call then reads the section once for both.
+    ``concepts``: key phrases to go by while the course's concepts are still being chosen."""
     if set(levels) & set(UPLOAD_LEVELS):
         levels = UPLOAD_LEVELS
     return {
@@ -82,6 +85,7 @@ def generate_payload(
         "sections": sections,
         "reading": reading,  # the section someone is waiting for
         "intelligences": intelligences,
+        "concepts": list(concepts),
     }
 
 
@@ -131,15 +135,41 @@ async def process_course(
             raise LookupError(f"course {course_id} has no file")
         await set_course_status(session, course_id, CourseStatus.PROCESSING)
 
-    state = await graph.ainvoke({"pdf": data, "max_pages": max_pages, "timings": {}})
-    concepts = state["concepts"]
+    # The first lesson needs the text only, so it is written while the LLM chooses the concepts.
+    given = {"pdf": data, "max_pages": max_pages, "timings": {}}
+    async for state in graph.astream(given, stream_mode="values"):
+        if "candidates" in state and "concepts" not in state:
+            sections, generate_job_id = await _store_text(sessionmaker, course_id, state)
+    await _store_concepts(sessionmaker, course_id, state)
 
+    concepts = state["concepts"]
+    result = {
+        "pages": len(state["pages"]),
+        "scanned_pages": sum(p.scanned for p in state["pages"]),
+        "chunks": len(state["chunks"]),
+        "concepts": len(concepts),
+        "sections": sections,
+        "generate_job_id": str(generate_job_id),
+        "prerequisites": sum(len(c.prerequisites) for c in concepts),
+        "concept_source": state["concept_source"],
+        "llm": state.get("llm"),
+        "timings": {**state["timings"], "total": round(time.perf_counter() - start, 3)},
+    }
+    metrics.count_tokens("concepts", state.get("llm"))
+    log.info("course processed", extra={"course_id": str(course_id), **result})
+    return result
+
+
+async def _store_text(
+    sessionmaker: async_sessionmaker[AsyncSession], course_id: uuid.UUID, state: dict[str, Any]
+) -> tuple[int, uuid.UUID]:
+    """Passages and sections, and the jobs that write the first lessons from them."""
+    sections = build_sections(state["chunks"])
+    phrases = [c.name for c in state["candidates"][:PROMPT_CONCEPTS]]
     async with sessionmaker() as session, session.begin():
         # Idempotent on retry: replace whatever a previous attempt stored.
-        await session.execute(delete(Chunk).where(Chunk.course_id == course_id))
-        await session.execute(delete(Quiz).where(Quiz.course_id == course_id))
-        await session.execute(delete(Concept).where(Concept.course_id == course_id))
-        await session.execute(delete(Section).where(Section.course_id == course_id))
+        for table in (Chunk, Quiz, Concept, Section):
+            await session.execute(delete(table).where(table.course_id == course_id))
         session.add_all(
             Chunk(
                 course_id=course_id,
@@ -153,28 +183,6 @@ async def process_course(
             )
             for c in state["chunks"]
         )
-        ids = {c.key: uuid.uuid4() for c in concepts}
-        session.add_all(
-            Concept(
-                id=ids[c.key],
-                course_id=course_id,
-                name=c.name,
-                normalized_name=c.key[:200],
-                definition=c.definition,
-                first_chunk_ord=c.first_ord,
-                first_page=c.first_page,
-                score=c.score,
-            )
-            for c in concepts
-        )
-        await session.flush()
-        session.add_all(
-            ConceptPrereq(concept_id=ids[c.key], prerequisite_id=ids[p])
-            for c in concepts
-            for p in c.prerequisites
-            if p in ids
-        )
-        sections = build_sections(state["chunks"])
         session.add_all(
             Section(
                 course_id=course_id,
@@ -197,10 +205,41 @@ async def process_course(
                 session,
                 GENERATE_KIND,
                 owner_id,
-                generate_payload(course_id, UPLOAD_LEVELS, first, 0, intelligences),
+                generate_payload(course_id, UPLOAD_LEVELS, first, 0, intelligences, phrases),
             )
             for intelligences in split_by_group(course)
         ]
+    return len(sections), follow_ups[0].id
+
+
+async def _store_concepts(
+    sessionmaker: async_sessionmaker[AsyncSession], course_id: uuid.UUID, state: dict[str, Any]
+) -> None:
+    """The course is ready: its concepts, the first quiz, and the PDF is no longer needed."""
+    concepts = state["concepts"]
+    async with sessionmaker() as session, session.begin():
+        owner_id = await session.scalar(select(Course.owner_id).where(Course.id == course_id))
+        ids = {c.key: uuid.uuid4() for c in concepts}
+        session.add_all(
+            Concept(
+                id=ids[c.key],
+                course_id=course_id,
+                name=c.name,
+                normalized_name=c.key[:200],
+                definition=c.definition,
+                first_chunk_ord=c.first_ord,
+                first_page=c.first_page,
+                score=c.score,
+            )
+            for c in concepts
+        )
+        await session.flush()
+        session.add_all(
+            ConceptPrereq(concept_id=ids[c.key], prerequisite_id=ids[p])
+            for c in concepts
+            for p in c.prerequisites
+            if p in ids
+        )
         if concepts:  # the first quiz is ready by the time the first formats are read
             jobqueue.enqueue(
                 session, QUIZ_KIND, owner_id, {"course_id": str(course_id), "level": "data"}
@@ -217,22 +256,6 @@ async def process_course(
         )
         # Everything is taken out of the PDF now: it would only fill the disk.
         await session.execute(delete(CourseFile).where(CourseFile.course_id == course_id))
-
-    result = {
-        "pages": len(state["pages"]),
-        "scanned_pages": sum(p.scanned for p in state["pages"]),
-        "chunks": len(state["chunks"]),
-        "concepts": len(concepts),
-        "sections": len(sections),
-        "generate_job_id": str(follow_ups[0].id),
-        "prerequisites": sum(len(c.prerequisites) for c in concepts),
-        "concept_source": state["concept_source"],
-        "llm": state.get("llm"),
-        "timings": {**state["timings"], "total": round(time.perf_counter() - start, 3)},
-    }
-    metrics.count_tokens("concepts", state.get("llm"))
-    log.info("course processed", extra={"course_id": str(course_id), **result})
-    return result
 
 
 async def load_sections(
@@ -323,6 +346,7 @@ async def generate_formats(
     wanted: list[int] | None = None,
     reading: int | None = None,
     intelligences: list[str] | None = None,
+    phrases: Sequence[str] = (),
 ) -> dict[str, Any]:
     """``wanted``: section numbers (default: all). ``reading``: the one a learner waits for; it is
     embedded and written before anything is done for the others."""
@@ -357,7 +381,7 @@ async def generate_formats(
                 ],
                 "intelligences": formats,
                 "levels": levels,
-                "concepts": concepts,
+                "concepts": concepts or list(phrases),
                 "results": [],
             }
         )

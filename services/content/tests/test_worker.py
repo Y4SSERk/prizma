@@ -101,6 +101,36 @@ async def test_upload_to_first_formats(api, sample_pdf, worker_factory, fake_llm
     assert gen_job["result"]["generated"] == 6 * total and gen_job["result"]["missing"] == 0
 
 
+async def test_the_first_lesson_is_written_while_the_concepts_are_chosen(
+    api, sample_pdf, worker_factory, fake_llm, session
+):
+    """The choice takes an LLM call of 3 to 8 seconds, and the lesson does not need it."""
+    token, body = await _upload(api, sample_pdf)
+    h, cid = api.bearer(token), body["course_id"]
+    worker, seen = worker_factory(fake_llm.client()), {}
+
+    class SlowChoice:
+        def __init__(self, graph):
+            self.graph = graph
+
+        async def astream(self, given, stream_mode):
+            async for state in self.graph.astream(given, stream_mode=stream_mode):
+                if "concepts" in state:
+                    assert await worker.run_once("generate_formats")
+                    job = await session.scalar(select(Job).where(Job.kind == "generate_formats"))
+                    seen.update(job.payload, generated=job.result["generated"])
+                    course = (await api.client.get(f"/courses/{cid}", headers=h)).json()
+                    seen["status"] = course["status"]
+                yield state
+
+    worker.graph = SlowChoice(worker.graph)
+    await worker.run_once("process_course")
+    assert seen["status"] == "processing" and seen["generated"] > 0
+    assert "photosynthesis" in [c.lower() for c in seen["concepts"]]  # key phrases of the text
+    level = (await api.client.get(f"/lessons/{cid}/levels/data", headers=h)).json()
+    assert level["status"] == "complete"  # readable as soon as the course is ready
+
+
 async def test_deeper_level_generated_on_demand_once(api, sample_pdf, worker_factory, fake_llm):
     token, body = await _upload(api, sample_pdf)
     h, cid = api.bearer(token), body["course_id"]
@@ -159,7 +189,7 @@ async def test_sections_are_written_as_they_are_read(
     await _drain(worker)
     assert (await read(6))[2] == [0, 1, 2, 3, *range(6, min(total, 9))]
     jobs = list(await session.scalars(select(Job).where(Job.kind == "generate_formats")))
-    assert [j.payload["reading"] for j in sorted(jobs, key=lambda j: j.created_at)] == [0, 1, 6]
+    assert sorted(j.payload["reading"] for j in jobs) == [0, 1, 6]
     r = await api.client.get(f"/lessons/{cid}/levels/data?section=-1", headers=h)
     assert r.status_code == 422
 

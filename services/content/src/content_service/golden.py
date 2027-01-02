@@ -52,7 +52,6 @@ BASELINE = GOLDEN_DIR / "baseline.json"
 PDF_DIR = ROOT / "data" / "golden"
 CACHE_FILE = PDF_DIR / ".cache.json"
 LEVELS = ["data", "information"]
-MAX_PAGES = 200
 QUOTA_PAUSE = 900.0  # seconds
 NLI_DIR = ROOT / "models" / "nli"
 NLI_TARGET = 0.95
@@ -114,9 +113,7 @@ async def score_pdf(
     pdf: bytes, llm: Any, cache: MemoryCache, sections_limit: int, nli: LocalNli | None = None
 ) -> dict[str, Any]:
     start = time.perf_counter()
-    state = await build_graph(llm, cache).ainvoke(
-        {"pdf": pdf, "max_pages": MAX_PAGES, "timings": {}}
-    )
+    state = await build_graph(llm, cache).ainvoke({"pdf": pdf, "max_pages": 600, "timings": {}})
     sections = build_sections(state["chunks"])[:sections_limit]
     covered = {o for s in sections for o in s.chunk_ords}
     # Concepts introduced in the scored sections should show up in their Information formats.
