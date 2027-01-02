@@ -36,4 +36,5 @@ USER app
 EXPOSE 8000
 HEALTHCHECK --interval=10s --timeout=3s --start-period=20s --retries=5 \
     CMD ["python", "-c", "import urllib.request as u; u.urlopen('http://127.0.0.1:8000/health', timeout=2)"]
-CMD ["sh", "-c", "python -m core_service.migrate && exec uvicorn core_service.main:create_app --factory --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips='*'"]
+# 130 s: longer than Caddy keeps an idle connection, or it may send a request into a closing one.
+CMD ["sh", "-c", "python -m core_service.migrate && exec uvicorn core_service.main:create_app --factory --host 0.0.0.0 --port 8000 --workers 1 --proxy-headers --forwarded-allow-ips='*' --timeout-keep-alive 130"]

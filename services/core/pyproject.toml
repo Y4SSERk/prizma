@@ -14,6 +14,9 @@ dependencies = [
     "segno>=1.6",  # class QR code as SVG, no dependencies of its own
     "sqlalchemy[asyncio]>=2.0.36",
     "uvicorn>=0.32",
+    # uvicorn finds these two by itself: a third less CPU per request.
+    "httptools>=0.6",
+    "uvloop>=0.21; sys_platform != 'win32'",
 ]
 
 [tool.uv.sources]

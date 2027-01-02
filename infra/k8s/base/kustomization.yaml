@@ -16,6 +16,7 @@ configMapGenerator:
     literals:
       - ENV=dev
       - LOG_LEVEL=INFO
+      - MALLOC_ARENA_MAX=2
       - JWT_ISSUER=prizma-core
       - JWT_AUDIENCE=prizma
       - JWKS_URL=http://core:8000/.well-known/jwks.json

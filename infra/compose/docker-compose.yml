@@ -26,6 +26,7 @@ x-content-env: &content-env
 x-common-env: &common-env
   ENV: ${ENV:-dev}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  MALLOC_ARENA_MAX: "2"  # glibc keeps a heap per thread otherwise: tens of MB for nothing
   JWT_ISSUER: ${JWT_ISSUER:-prizma-core}
   JWT_AUDIENCE: ${JWT_AUDIENCE:-prizma}
   JWKS_URL: http://core:8000/.well-known/jwks.json
@@ -71,7 +72,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    mem_limit: 160m
+    mem_limit: 256m  # fifty people signing up and answering at once: 160 was not enough
 
   content:
     <<: *python-service
@@ -87,7 +88,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    mem_limit: 384m  # a 50 MB upload is in memory twice for a moment
+    mem_limit: 384m  # uploads wait in memory: 64 MB at a time
 
   # Same image as content: runs lesson jobs from the Postgres queue (SKIP LOCKED).
   content-worker:
@@ -113,6 +114,7 @@ services:
       content:
         condition: service_healthy
     mem_limit: 512m  # OCR of a scan: four pages at once, about 55 MB each
+    cpu_shares: 256  # background work: all of an idle CPU, a quarter share of a busy one
 
   inference:
     <<: *python-service
@@ -129,6 +131,7 @@ services:
       MLFLOW_URL: http://mlflow:5000
     volumes: [inference_data:/data]
     mem_limit: 448m
+    cpu_shares: 512  # the same, but learners wait for its mastery estimates
 
   # Tracking + registry: `make ml-up`, only while training or promoting.
   mlflow:
@@ -247,7 +250,7 @@ services:
         condition: service_healthy
       inference:
         condition: service_healthy
-    mem_limit: 48m
+    mem_limit: 96m
     networks: [backend]
 
 networks:
