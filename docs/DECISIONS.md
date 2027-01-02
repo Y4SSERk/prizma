@@ -418,15 +418,41 @@ its own, then a confirmatory model of nine related intelligences (CFI, RMSEA, SR
 - Maximum likelihood on numpy and scipy, both already here: no new dependency. Answers from 1 to 5
   are treated as numbers.
 
+## D34 · The golden set, with both models (week 15)
+
+Scoring 25 PDFs takes more than a day of the free hosted quota, so the whole set was scored with the
+local backup (`golden run --local`, about 2.5 minutes a PDF) and the hosted model on the first three.
+One section per PDF, Data and Information, three formats each.
+
+| | Hosted, 3 PDFs | Local, the same 3 | Local, all 25 |
+| --- | --- | --- | --- |
+| Score (0 to 100) | 77.9 | 72.5 | 73.2 (57.4 to 87.1) |
+| Formats that pass the fact check | 17 of 18 | 18 of 18 | 150 of 150 |
+
+- Every PDF gave valid lessons in every format. None failed or had to be skipped.
+- The local pass rate is partly by construction: claims the NLI model rejects are dropped before the
+  lesson is laid out, so what is left passes. The price shows in the concepts: its lessons name fewer
+  of the section's key ideas.
+- The two models are never mixed: each has its own cache, and the baseline of the nightly test holds
+  hosted scores of the current prompt only. PDFs without a baseline are scored, not compared.
+
+## D35 · One hosted model each
+
+The concepts and the first lesson are asked for at the same moment, and a free model allows 8K tokens
+a minute: together they did not fit. The lesson went to the small model, which ran out of room, and
+then waited. Now the small model chooses the concepts, which it does as well as the large one on the
+golden PDFs, and the large one's minute is kept for the lesson. On the local model, one call runs at
+a time and the lesson goes first. **Not timed yet with a full quota.**
+
 ## Measured against the acceptance targets
 
-On the development laptop (i5-8365U, 8 GB for Docker), 2027-01-01. "Mock" is the kind cluster with
+On the development laptop (i5-8365U, 8 GB for Docker), 2027-01-01 and 02. "Mock" is the kind cluster with
 a mock LLM: it shows what our own code costs, not what a learner waits with a real model.
 
 | Target | Result | Met |
 | --- | --- | --- |
-| First 3 formats of a 30-page PDF in < 60 s | 34 pages: 7.8 s with quota left, 61.8 s with the main model's daily quota used up (before D21). Scan of 11 pages with the mock: 13.1 s | Only with quota left |
-| An opened level in < 20 s | 52.5 s for a script that answers the first quiz at once, so the minute's quota is still in use. Learner-first calls and fewer rewrites came after that run and are not measured yet. Mock: 0.6 s | **No** |
+| First 3 formats of a 30-page PDF in < 60 s | 34 pages: 7.8 s with quota left. With no quota at all, the local model: 43 to 79 s on 10 to 19 pages; 93 s on 34 pages when the quota ran out halfway, before D35. The course opens in about 1 s. Mock: 2.5 s | Only with quota left |
+| An opened level in < 20 s | 2.3 s for one section by the hosted model; 145 s by the local one. Mock: 0.5 s | Only with quota left |
 | API p95 under 200 ms, 50 learners | 101 ms once everybody has arrived, 788 ms with the first 20 s. Missed when the laptop is hot (D30) | **Only once settled** |
 | A re-upload costs 0 tokens | 0 calls, all formats from the cache | Yes |
 | Teacher, class code, shared lesson | Smoke test, Compose and kind | Yes |
@@ -437,11 +463,11 @@ a mock LLM: it shows what our own code costs, not what a learner waits with a re
 | Drift simulation fires both alerts | Both fire in Prometheus and Grafana; usual traffic fires none | Yes |
 | CI on every PR in < 5 min, CD to kind | CI takes 70 to 90 s on GitHub. CD runs only after a merge to main: its kind smoke test passes on the laptop | **CD not run yet** |
 | `app` profile <= 1.5 GB RAM | About 0.75 GB; 1.1 GB right after a 31 MB and a 512-page upload | Yes |
-| <= 35K tokens per 30-page lesson | 34 pages, 8 of 10 sections, 3 levels on the first ones: about 105K, 35K of it cached prompt. The run rewrote far more formats than the rule does now; not measured since | **No** |
-| >= 95% NLI pass rate on the golden set | 22 of 24 formats (92%) on the first 2 of 9 golden PDFs; the quota ended there | **Not yet** |
+| <= 35K tokens per 30-page lesson | 34 pages read to the end at two levels: about 50K, estimated from real calls (15K is the text itself). The quota never allowed a whole run. A learner who reads three sections spends about 18K | **No** |
+| >= 95% NLI pass rate on the golden set | Hosted model: 17 of 18 formats (94%) on 3 PDFs, where the free quota ended. Local model: 150 of 150 on all 25 PDFs, but its rejected claims are removed first (D34) | **Local yes, hosted just under, on 3 PDFs** |
 
 `scripts/smoke.py` compares the 35K target with the tokens the provider did not serve from its
-cache, and prints both figures; the 105K above counts everything.
+cache, and prints both figures.
 
 **Lesson quality, three versions of the prompt** on the same three sections (water cycle and
 photosynthesis, 18 formats each, Data and Information):
