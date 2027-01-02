@@ -12,7 +12,7 @@ that passes is reported against the 95% target. Usage (from the repo root):
 
     uv run python -m content_service.golden fetch
     uv run python -m content_service.golden run [--sections 1] [--only ID ...] [--update-baseline]
-                                                      [--wait HOURS]
+                                                      [--wait HOURS] [--local]
 """
 
 import argparse
@@ -32,6 +32,7 @@ from content_service.cache import MemoryCache
 from content_service.config import ContentSettings
 from content_service.pipeline import faithfulness
 from content_service.pipeline.generate import (
+    HOSTED,
     PROMPTS,
     FormatGenerator,
     build_generation_graph,
@@ -51,6 +52,7 @@ MANIFEST = GOLDEN_DIR / "manifest.json"
 BASELINE = GOLDEN_DIR / "baseline.json"
 PDF_DIR = ROOT / "data" / "golden"
 CACHE_FILE = PDF_DIR / ".cache.json"
+LOCAL_CACHE_FILE = PDF_DIR / ".cache-local.json"
 LEVELS = ["data", "information"]
 QUOTA_PAUSE = 900.0  # seconds
 NLI_DIR = ROOT / "models" / "nli"
@@ -119,7 +121,9 @@ async def score_pdf(
     # Concepts introduced in the scored sections should show up in their Information formats.
     expected = [c.name for c in state["concepts"] if c.first_ord in covered][:10]
     intelligences = top_intelligences(DEFAULT_PROFILE)
-    generator = FormatGenerator(llm, cache, concurrency=1, max_wait=65, nli=nli)
+    generator = FormatGenerator(
+        llm, cache, concurrency=1, max_wait=65, nli=nli, drafts=not llm.can_reach(HOSTED)
+    )
     out = await build_generation_graph(generator).ainvoke(
         {
             "sections": sections,
@@ -144,7 +148,8 @@ async def score_pdf(
             verdicts = await faithfulness.check(nli, list(found.values()), source)
             checked += len(verdicts)
             flagged += sum(not v.ok for v in verdicts)
-    valid = (summary["generated"] + summary["cached"]) / requested if requested else 0.0
+    written = summary["generated"] + summary["cached"] + summary["drafted"]
+    valid = written / requested if requested else 0.0
     grounded = round(sum(shares) / len(shares), 3) if shares else None
     coverage = concept_coverage(expected, texts)
     return {
@@ -185,17 +190,24 @@ def pass_rate(results: Iterable[dict[str, Any]]) -> float | None:
 
 
 async def run(
-    sections_limit: int, update_baseline: bool, only: Sequence[str] = (), wait_hours: float = 0
+    sections_limit: int,
+    update_baseline: bool,
+    only: Sequence[str] = (),
+    wait_hours: float = 0,
+    local: bool = False,
 ) -> int:
     """``wait_hours``: how long to wait for the free tier's daily quota, which comes back bit by
-    bit. A whole set takes most of a day's tokens."""
-    settings = ContentSettings(_env_file=ROOT / ".env")
+    bit. A whole set takes most of a day's tokens. ``local``: score the backup model instead, apart
+    from the baseline, which is about the hosted ones."""
+    no_hosted = {"llm_primary_key": ""} if local else {}
+    settings = ContentSettings(_env_file=ROOT / ".env", **no_hosted)
+    cache_file = LOCAL_CACHE_FILE if local else CACHE_FILE
     pdfs = [p for p in load_manifest() if not only or p.id in only]
     missing = [p.id for p in pdfs if not p.path.exists()]
     if not pdfs or missing:
         print(f"golden PDFs missing: {missing or 'manifest is empty'}; run `fetch` first")
         return 2
-    cache = MemoryCache.load(CACHE_FILE)
+    cache = MemoryCache.load(cache_file)
     results: dict[str, dict] = {}
     nli = await asyncio.to_thread(load_nli)
     deadline = time.monotonic() + wait_hours * 3600
@@ -211,7 +223,7 @@ async def run(
                 print(f"{pdf.id}: the models are out of quota, waiting", flush=True)
                 await asyncio.sleep(QUOTA_PAUSE)
                 results[pdf.id] = await score_pdf(data, llm, cache, sections_limit, nli)
-            cache.save(CACHE_FILE)  # keep progress if a later PDF hits the quota
+            cache.save(cache_file)  # keep progress if a later PDF hits the quota
             print(pdf.id, json.dumps(results[pdf.id]), flush=True)
     baseline = json.loads(BASELINE.read_text()) if BASELINE.exists() else {}
     scored = {k: v for k, v in results.items() if v["score"] is not None}
@@ -219,8 +231,11 @@ async def run(
     print(f"prompt {PROMPTS.version}  mean score {mean}")
     if (rate := pass_rate(results.values())) is not None:
         print(f"NLI pass rate {rate:.1%} (target {NLI_TARGET:.0%})")
+    if local:
+        return 0
     if update_baseline:
-        merged = {**baseline.get("pdfs", {}), **scored}
+        same = baseline.get("prompt_version") == PROMPTS.version  # old scores are of old lessons
+        merged = {**(baseline.get("pdfs", {}) if same else {}), **scored}
         BASELINE.write_text(
             json.dumps({"prompt_version": PROMPTS.version, "pdfs": merged}, indent=1) + "\n"
         )
@@ -264,10 +279,13 @@ def main() -> None:
     run_p.add_argument("--only", nargs="+", default=[], help="ids of the PDFs to score")
     run_p.add_argument("--update-baseline", action="store_true")
     run_p.add_argument("--wait", type=float, default=0, metavar="HOURS", help="wait for quota")
+    run_p.add_argument("--local", action="store_true", help="score the local backup model")
     args = parser.parse_args()
     if args.command == "fetch":
         sys.exit(asyncio.run(fetch()))
-    sys.exit(asyncio.run(run(args.sections, args.update_baseline, args.only, args.wait)))
+    sys.exit(
+        asyncio.run(run(args.sections, args.update_baseline, args.only, args.wait, args.local))
+    )
 
 
 if __name__ == "__main__":
