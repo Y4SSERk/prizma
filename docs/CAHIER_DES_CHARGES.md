@@ -92,16 +92,16 @@ The app runs in about 1.4 GB of RAM; MLflow, Airflow and monitoring start only w
 
 | Profile | Container | RAM limit | When it runs |
 | --- | --- | --- | --- |
-| `app` | caddy (proxy + HTTPS + React build) | 48 MB | Always |
-| `app` | core-service | 160 MB | Always |
-| `app` | content-service (API mode) | 160 MB | Always |
-| `app` | content-worker (same image, worker mode) | 320 MB | Always |
+| `app` | caddy (proxy + HTTPS + React build) | 96 MB | Always |
+| `app` | core-service | 256 MB | Always |
+| `app` | content-service (API mode) | 384 MB | Always |
+| `app` | content-worker (same image, worker mode) | 512 MB | Always |
 | `app` | inference-service (onnxruntime, int8) | 448 MB | Always |
 | `app` | postgres (one schema per service) | 256 MB | Always |
-|  | **`app` total** | **≈ 1.4 GB** | Day-to-day use and demos |
+|  | **`app` total** | **≈ 1.9 GB allowed, about 0.8 GB used** | Day-to-day use and demos |
 | `ml` | mlflow + airflow (API server, scheduler, DAG processor; LocalExecutor) | 2 GB (estimate, to be measured in week 7) | Training, nightly retrain, drift checks |
 | `monitoring` | prometheus (7-day retention) + grafana | 352 MB | Drift demo, load tests, final presentation |
-|  | **All profiles** | **≈ 3.8 GB** | Peak |
+|  | **All profiles** | **≈ 4.3 GB allowed** | Peak |
 
 **Why lesson jobs don’t need Airflow:** content-worker pulls jobs from a Postgres table with `SELECT … FOR UPDATE SKIP LOCKED`. No broker, no scheduling delay, and the job survives restarts. Airflow is kept for batch DAGs only (retrain, drift, delayed labels), with the LocalExecutor so it needs no Celery or Redis.
 
@@ -185,8 +185,8 @@ Users authenticate with short-lived RS256 JWTs that each service verifies locall
 
 **Other controls**
 
-- Passwords hashed with argon2id; login rate-limited at Caddy (5 per minute per IP).
-- PDF upload: MIME + magic-byte check, 50 MB cap, parsed in the worker only.
+- Passwords hashed with argon2id; login rate-limited at Caddy (5 per minute per IP), sign-up too (60 per 10 minutes per IP).
+- PDF upload: MIME + magic-byte check, 50 MB cap, parsed in the worker only. Caller and size are checked before the file is received.
 - Secrets: `.env` locally (git-ignored), Kubernetes Secrets created by Terraform in kind, GitHub Actions secrets in CI.
 - Prompt injection: PDF text goes to the LLM as delimited data; output is checked by NLI before it is shown.
 - Tests: expired token, wrong audience, wrong role, other user’s resource, reused refresh token, missing/revoked API key.
