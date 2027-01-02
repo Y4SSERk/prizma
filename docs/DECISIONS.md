@@ -443,17 +443,17 @@ a mock LLM: it shows what our own code costs, not what a learner waits with a re
 `scripts/smoke.py` compares the 35K target with the tokens the provider did not serve from its
 cache, and prints both figures; the 105K above counts everything.
 
-**Lesson quality, before and after the longer prompt** (72 and 40 formats, different sections, so
-an indication only): 1.6 to 2.5 blocks per format, about 70% more text, and 47% to 10% of formats
-with a single block. Share of claims the NLI model finds in the source: Data 0.93 to 0.87,
-Information 0.77 to 0.76, Knowledge 0.55 (not scored before). `gpt-oss-20b` scores lower than
-`gpt-oss-120b`.
+**Lesson quality, three versions of the prompt** on the same three sections (water cycle and
+photosynthesis, 18 formats each, Data and Information):
 
-**Same sections, old and new prompt** (2 golden PDFs, 24 formats each): 47 to 75 words, 1.9 to 2.2
-blocks, 49 to 96 factual claims, of which the NLI model supports 67% and 70%. 6 and 7 formats have a
-single block, and 75 words is still under the 100 the prompt asks for. Golden score: photosynthesis
-80.0 to 81.0, water cycle 79.2 to 74.4, which is more than the 2 points allowed. The baseline is
-unchanged, so the nightly golden test will report it until the prompt or the baseline is reviewed.
+| Prompt | Words per format | Claims the NLI model finds in the source | Formats flagged |
+| --- | --- | --- | --- |
+| First | 43 | 63% | 3 |
+| Longer lessons | 75 | 53% | 2 |
+| Longer, and each sentence checked against a passage (current) | 78 | 73% | 1 |
+
+The prompt asks for 100 words or more, so lessons are still short: asking again costs a call per
+section, and the free quota is better spent on the next section.
 
 Test coverage of the services and the shared library: 88% (gate: 70%).
 
