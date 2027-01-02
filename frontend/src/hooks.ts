@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
-import { ApiError } from "./api";
+import { api, ApiError } from "./api";
 
 const subscribe = (notify: () => void) => {
   window.addEventListener("popstate", notify);
@@ -20,11 +20,15 @@ export interface Loaded<T> {
   reload: () => void;
 }
 
-/** Load on mount and when `key` changes; `again` returns the delay before the next poll. */
+const LIVE_CHECK = 30_000; // a slow poll stays underneath the live updates
+
+/** Load on mount and when `key` changes; `again` returns the delay before the next poll. With
+ * `events`, the server says when to load again and polling is only the fallback. */
 export function useLoad<T>(
   key: string,
   load: (signal: AbortSignal) => Promise<T>,
   again?: (data: T) => number | null,
+  events?: string,
 ): Loaded<T> {
   const [state, setState] = useState<{ key: string; data?: T; error?: ApiError }>({ key });
   const [turn, setTurn] = useState(0);
@@ -35,8 +39,47 @@ export function useLoad<T>(
     const abort = new AbortController();
     let timer: number | undefined;
     let failures = 0;
+    let running = false;
+    let missed = false; // something changed while a request was on its way
+    let stream: AbortController | undefined;
+    let live = false;
+
+    const listen = () => {
+      if (!events || stream) return;
+      const own = (stream = new AbortController());
+      const heard = () => {
+        live = true;
+        if (running) missed = true;
+        else {
+          window.clearTimeout(timer);
+          void run();
+        }
+      };
+      api
+        .events(events, own.signal, heard)
+        .catch(() => {})
+        .finally(() => {
+          if (stream !== own || abort.signal.aborted) return;
+          // Ended or refused: poll, and try to listen again at the next answer.
+          live = false;
+          stream = undefined;
+          if (!running) {
+            window.clearTimeout(timer);
+            timer = window.setTimeout(run, 2000);
+          }
+        });
+    };
+    const hangUp = () => {
+      const old = stream;
+      stream = undefined;
+      live = false;
+      old?.abort();
+    };
+
     const run = async () => {
       let delay: number | null = null;
+      running = true;
+      missed = false;
       try {
         const data = await latest.current.load(abort.signal);
         if (abort.signal.aborted) return;
@@ -51,14 +94,18 @@ export function useLoad<T>(
         if (latest.current.again && passing && ++failures < 5) delay = 2000 * failures;
         else setState((old) => ({ key, data: old.key === key ? old.data : undefined, error }));
       }
-      if (delay !== null) timer = window.setTimeout(run, delay);
+      running = false;
+      if (delay === null) return hangUp();
+      listen();
+      timer = window.setTimeout(run, missed ? 0 : live ? LIVE_CHECK : delay);
     };
     void run();
     return () => {
       abort.abort();
+      hangUp();
       window.clearTimeout(timer);
     };
-  }, [key, turn]);
+  }, [key, turn, events]);
 
   const reload = useCallback(() => setTurn((n) => n + 1), []);
   const current = state.key === key;

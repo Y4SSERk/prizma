@@ -42,6 +42,21 @@ export const Waiting = ({ children }: { children: ReactNode }) => (
 );
 
 /** Mastery from 0 to 100%, with a mark where the next level opens. */
+/** What a page says while the lesson model writes, and why when it has to wait. */
+export function Writing({ until, children }: { until?: string | null; children: ReactNode }) {
+  if (!until) return <Waiting>{children}</Waiting>;
+  const time = new Date(until).toLocaleTimeString(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+  return (
+    <Waiting>
+      The free AI limit is used up for now. Writing continues at about {time}, and this page
+      updates by itself.
+    </Waiting>
+  );
+}
+
 export function Mastery({ value, label }: { value: number; label: string }) {
   return (
     <div className="mastery">

@@ -34,11 +34,15 @@ class PrometheusMiddleware:
             return
         status = 500
         start = time.perf_counter()
+        opened: float | None = None  # an event stream: its latency is the time to open it
 
         async def send_wrapper(message: Message) -> None:
-            nonlocal status
+            nonlocal status, opened
             if message["type"] == "http.response.start":
                 status = message["status"]
+                kind = dict(message.get("headers") or []).get(b"content-type", b"")
+                if kind.startswith(b"text/event-stream"):
+                    opened = time.perf_counter()
             await send(message)
 
         try:
@@ -48,7 +52,9 @@ class PrometheusMiddleware:
             template = getattr(route, "path", None) or "unmatched"
             method = scope["method"]
             REQUESTS.labels(self.service, method, template, str(status)).inc()
-            LATENCY.labels(self.service, method, template).observe(time.perf_counter() - start)
+            LATENCY.labels(self.service, method, template).observe(
+                (opened or time.perf_counter()) - start
+            )
 
 
 metrics_router = APIRouter()

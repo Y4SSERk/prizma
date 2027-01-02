@@ -3,7 +3,7 @@ import { api, ApiError } from "../api";
 import { useAction, useLoad } from "../hooks";
 import { ADVANCE_FROM, levelName, STEP_TEXT } from "../learning";
 import type { Attempt, Level, Question, Quiz } from "../types";
-import { Failure, Link, Mastery, Problem, Waiting } from "../ui";
+import { Failure, Link, Mastery, Problem, Waiting, Writing } from "../ui";
 
 function Advice({ result, courseId }: { result: Attempt; courseId: string }) {
   const { level, mastery, next_step: step } = result.level;
@@ -66,6 +66,7 @@ export function QuizPage({
     `quiz ${courseId} ${level}`,
     (signal) => api.get<Quiz>(`/content/courses/${courseId}/quizzes/${level}`, signal),
     (q) => (q.status === "generating" ? 2000 : null),
+    `/content/courses/${courseId}/events`,
   );
   const back = <Link to={`/lesson/${courseId}/${level}`}>Back to the lesson</Link>;
 
@@ -83,7 +84,9 @@ export function QuizPage({
   if (quiz.data.status === "generating") {
     return (
       <div className="narrow">
-        <Waiting>Writing your {levelName(level)} quiz from the PDF</Waiting>
+        <Writing until={quiz.data.waits_until}>
+          Writing your {levelName(level)} quiz from the PDF
+        </Writing>
         <p>{back}</p>
       </div>
     );
@@ -141,6 +144,11 @@ export function QuizPage({
                 <span>{c.concept}</span>
                 <Mastery value={c.mastery} label={c.concept} />
                 <em className={c.next_step}>{STEP_TEXT[c.next_step]}</em>
+                {c.next_step === "remediate" && (
+                  <Link to={`/lesson/${courseId}/explain/${level}/${c.concept_id}`}>
+                    Explain it another way
+                  </Link>
+                )}
               </li>
             ))}
           </ul>

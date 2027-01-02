@@ -83,6 +83,20 @@ const json = (method: string, body?: unknown): RequestInit => ({
 export const api = {
   get: async <T>(path: string, signal?: AbortSignal): Promise<T> =>
     (await request(path, { signal })).json(),
+  /** Server-sent events, read with fetch: EventSource cannot send the token. Resolves when the
+   * stream ends. */
+  events: async (path: string, signal: AbortSignal, heard: () => void): Promise<void> => {
+    const response = await request(path, { signal });
+    if (!response.headers.get("Content-Type")?.startsWith("text/event-stream")) return;
+    const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
+    for (let rest = ""; ; ) {
+      const { done, value } = await reader.read();
+      if (done) return;
+      const events = (rest + value).split("\n\n");
+      rest = events.pop()!;
+      if (events.some((e) => e.startsWith("event: change"))) heard();
+    }
+  },
   text: async (path: string): Promise<string> => (await request(path)).text(),
   post: async <T>(path: string, body?: unknown): Promise<T> =>
     (await request(path, json("POST", body))).json(),

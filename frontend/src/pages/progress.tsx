@@ -57,6 +57,11 @@ export function ProgressPage() {
                       <span>{c.concept}</span>
                       <Mastery value={c.mastery} label={c.concept} />
                       <em className={c.next_step}>{STEP_TEXT[c.next_step]}</em>
+                      {c.next_step === "remediate" && (
+                        <Link to={`/lesson/${p.course_id}/explain/${l.level}/${c.concept_id}`}>
+                          Explain it another way
+                        </Link>
+                      )}
                     </li>
                   ))}
                 </ul>
