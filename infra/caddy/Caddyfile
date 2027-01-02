@@ -39,6 +39,10 @@
 
 	handle_path /api/content/* {
 		import service_defaults
+		# 20 MB PDF + multipart overhead; the service enforces the exact 20 MB limit.
+		request_body {
+			max_size 21MB
+		}
 		reverse_proxy content:8000
 	}
 

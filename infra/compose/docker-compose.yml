@@ -10,6 +10,14 @@ x-python-service: &python-service
   security_opt: [no-new-privileges:true]
   networks: [backend]
 
+x-content-env: &content-env
+  DATABASE_URL: postgresql+asyncpg://${POSTGRES_USER:-prizma}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-prizma}
+  LLM_PRIMARY_KEY: ${LLM_PRIMARY_KEY:-}
+  LLM_PRIMARY_URL: ${LLM_PRIMARY_URL:-https://api.groq.com/openai/v1}
+  LLM_PRIMARY_MODEL: ${LLM_PRIMARY_MODEL:-openai/gpt-oss-120b}
+  LLM_FALLBACK_URL: ${LLM_FALLBACK_URL:-http://host.docker.internal:11434/v1}
+  LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-llama3.2:3b}
+
 x-common-env: &common-env
   ENV: ${ENV:-dev}
   LOG_LEVEL: ${LOG_LEVEL:-INFO}
@@ -63,9 +71,34 @@ services:
       dockerfile: services/content/Dockerfile
     image: prizma/content:dev
     environment:
-      <<: *common-env
+      <<: [*common-env, *content-env]
       SERVICE_NAME: content
-    mem_limit: 160m
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 192m
+
+  # Same image as content: runs lesson jobs from the Postgres queue (SKIP LOCKED).
+  content-worker:
+    <<: *python-service
+    image: prizma/content:dev
+    command: ["python", "-m", "content_service.worker"]
+    environment:
+      <<: [*common-env, *content-env]
+      SERVICE_NAME: content-worker
+    extra_hosts:
+      - host.docker.internal:host-gateway  # local Ollama fallback on the host
+    healthcheck:
+      # The worker touches this file on every loop; stale for 60 s means it is stuck.
+      test: ["CMD", "python", "-c", "import os,sys,time; sys.exit(time.time() - os.path.getmtime('/tmp/worker-heartbeat') > 60)"]
+      interval: 15s
+      timeout: 3s
+      start_period: 20s
+      retries: 3
+    depends_on:
+      content:
+        condition: service_healthy
+    mem_limit: 320m
 
   inference:
     <<: *python-service
