@@ -61,6 +61,7 @@ GENERATE_KIND = "generate_formats"
 QUIZ_KIND = "generate_quiz"
 EXPLAIN_KIND = "explain_concept"
 MAX_PASSAGES = 3  # of the PDF, given to explain one concept
+QUIZ_PASSAGES = 5  # that name a concept, for the local model's quiz
 UPLOAD_LEVELS = ["data", "information"]
 PROMPT_CONCEPTS = 20
 MAX_SEEN = 36  # earlier questions an exam must not repeat: three quizzes of twelve
@@ -87,9 +88,6 @@ def generate_payload(
         "intelligences": intelligences,
         "concepts": list(concepts),
     }
-
-
-MAX_PASSAGES = 5  # that name a concept, for the local model's quiz
 
 
 class RetryLater(Exception):
@@ -458,7 +456,7 @@ async def load_simple_concepts(session: AsyncSession, course_id: uuid.UUID) -> l
         named = select(Chunk.text).where(
             Chunk.course_id == course_id, Chunk.text.icontains(c.name, autoescape=True)
         )
-        texts = list(await session.scalars(named.order_by(Chunk.ord).limit(MAX_PASSAGES)))
+        texts = list(await session.scalars(named.order_by(Chunk.ord).limit(QUIZ_PASSAGES)))
         if texts:
             found.append(QuizConcept(c.id, c.name, c.definition, "\n".join(texts), c.first_page))
     return found

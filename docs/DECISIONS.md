@@ -295,6 +295,12 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
 - **Languages.** Lessons and quizzes are written in the language of the PDF. The stop words and
   definition patterns cover eight languages; the NLI and DIKW models are English, so other languages
   skip the grounding check. Right-to-left text is laid out from the right.
+- **Time, without the AI** (worker container, i5-8365U): 0.02 to 0.6 s for typed courses, 2 s for 512
+  pages, 0.7 to 1 s per scanned page. Other Tesseract settings were no faster, and more pages at once
+  do not fit in the worker's memory.
+- **The first lesson does not wait for the concepts.** Choosing them takes an LLM call of 3 to 8 s.
+  The lesson starts as soon as the text is there, with the key phrases found in it as a guide, and
+  both calls run side by side.
 - **The file is deleted once the course is ready**: only its text is used afterwards.
 - One worker slot is kept for reading new uploads, so a PDF never waits behind long lesson jobs, and
   erasing a course stops its running job instead of spending more tokens on it.
