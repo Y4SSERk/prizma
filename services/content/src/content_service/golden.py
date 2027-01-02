@@ -1,4 +1,4 @@
-"""Golden set (spec sections 8 and 9): score the lesson pipeline on 10 reference PDFs.
+"""Golden set (spec sections 8 and 9): score the lesson pipeline on 25 reference PDFs.
 
 The PDFs are data, so they stay out of Git: ``golden/manifest.json`` lists each one (source,
 licence, sha256) and ``fetch`` downloads them into ``data/golden/``. ``run`` processes the first
@@ -6,11 +6,13 @@ sections of every PDF (Data + Information, the default top-3 intelligences) and 
 with the committed ``golden/baseline.json``; a drop fails the run. Results are cached in a JSON
 file, so rerunning an unchanged prompt costs no tokens.
 
-Until NLI exists (week 4) the score uses: valid formats, grounding in the source, and concept
-coverage. Usage (from the repo root):
+The score uses valid formats, grounding in the source and concept coverage. Where the NLI model is
+on disk (``models/nli``), formats are also checked and rewritten as in production, and the share
+that passes is reported against the 95% target. Usage (from the repo root):
 
     uv run python -m content_service.golden fetch
-    uv run python -m content_service.golden run [--sections 2] [--update-baseline]
+    uv run python -m content_service.golden run [--sections 1] [--only ID ...] [--update-baseline]
+                                                      [--wait HOURS]
 """
 
 import argparse
@@ -19,6 +21,7 @@ import hashlib
 import json
 import sys
 import time
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -46,6 +49,10 @@ BASELINE = GOLDEN_DIR / "baseline.json"
 PDF_DIR = ROOT / "data" / "golden"
 CACHE_FILE = PDF_DIR / ".cache.json"
 LEVELS = ["data", "information"]
+MAX_PAGES = 200
+QUOTA_PAUSE = 900.0  # seconds
+NLI_DIR = ROOT / "models" / "nli"
+NLI_TARGET = 0.95
 TOLERANCE = 2.0  # score points a PDF may lose against the baseline before the run fails
 
 
@@ -67,6 +74,28 @@ def load_manifest(path: Path = MANIFEST) -> list[GoldenPdf]:
     return [GoldenPdf(**entry) for entry in data["pdfs"]]
 
 
+class LocalNli:
+    """inference-service's model in this process: no stack needs to run."""
+
+    def __init__(self, model: Any) -> None:
+        self.model = model
+
+    async def entailment(self, pairs: Sequence[tuple[str, str]]) -> list[float]:
+        found = await asyncio.to_thread(self.model.predict, pairs)
+        return [float(p[1]) for p in found]
+
+
+def load_nli() -> LocalNli | None:
+    """None where the model or inference-service is not installed (the image, the nightly job)."""
+    try:
+        from inference_service.onnx_models import NLI_LABELS, NliModel
+    except ImportError:
+        return None
+    if not (NLI_DIR / "tokenizer.json").exists() or NLI_LABELS[1] != "entailment":
+        return None
+    return LocalNli(NliModel(NLI_DIR))
+
+
 def golden_score(valid: float, grounding: float, coverage: float) -> float:
     return round(100 * (0.3 * valid + 0.4 * grounding + 0.3 * coverage), 1)
 
@@ -79,16 +108,18 @@ def concept_coverage(names: list[str], texts: list[str]) -> float:
 
 
 async def score_pdf(
-    pdf: bytes, llm: Any, cache: MemoryCache, sections_limit: int
+    pdf: bytes, llm: Any, cache: MemoryCache, sections_limit: int, nli: LocalNli | None = None
 ) -> dict[str, Any]:
     start = time.perf_counter()
-    state = await build_graph(llm, cache).ainvoke({"pdf": pdf, "max_pages": 80, "timings": {}})
+    state = await build_graph(llm, cache).ainvoke(
+        {"pdf": pdf, "max_pages": MAX_PAGES, "timings": {}}
+    )
     sections = build_sections(state["chunks"])[:sections_limit]
     covered = {o for s in sections for o in s.chunk_ords}
     # Concepts introduced in the scored sections should show up in their Information formats.
     expected = [c.name for c in state["concepts"] if c.first_ord in covered][:10]
     intelligences = top_intelligences(DEFAULT_PROFILE)
-    generator = FormatGenerator(llm, cache, concurrency=1, max_wait=65)
+    generator = FormatGenerator(llm, cache, concurrency=1, max_wait=65, nli=nli)
     out = await build_generation_graph(generator).ainvoke(
         {
             "sections": sections,
@@ -116,6 +147,8 @@ async def score_pdf(
         # Grounding is only measured on newly generated formats; a fully cached rerun keeps the
         # baseline's value (the cached formats are the ones that were scored).
         "score": golden_score(valid, grounding, coverage) if grounding is not None else None,
+        "nli_checked": sum(r.checked for r in out["results"]),
+        "nli_flagged": sum(r.flagged for r in out["results"]),
         "llm_calls": summary["calls"],
         "tokens": summary["prompt_tokens"] + summary["completion_tokens"],
         "cached_tokens": summary["cached_tokens"],
@@ -134,15 +167,28 @@ def compare(results: dict[str, dict], baseline: dict[str, dict]) -> list[str]:
     return problems
 
 
-async def run(sections_limit: int, update_baseline: bool) -> int:
+def pass_rate(results: Iterable[dict[str, Any]]) -> float | None:
+    """Share of formats the source supports after the rewrite, over the whole set."""
+    counts = [(r.get("nli_checked", 0), r.get("nli_flagged", 0)) for r in results]
+    checked = sum(c for c, _ in counts)
+    return round(1 - sum(f for _, f in counts) / checked, 3) if checked else None
+
+
+async def run(
+    sections_limit: int, update_baseline: bool, only: Sequence[str] = (), wait_hours: float = 0
+) -> int:
+    """``wait_hours``: how long to wait for the free tier's daily quota, which comes back bit by
+    bit. A whole set takes most of a day's tokens."""
     settings = ContentSettings(_env_file=ROOT / ".env")
-    pdfs = load_manifest()
+    pdfs = [p for p in load_manifest() if not only or p.id in only]
     missing = [p.id for p in pdfs if not p.path.exists()]
     if not pdfs or missing:
         print(f"golden PDFs missing: {missing or 'manifest is empty'}; run `fetch` first")
         return 2
     cache = MemoryCache.load(CACHE_FILE)
     results: dict[str, dict] = {}
+    nli = await asyncio.to_thread(load_nli)
+    deadline = time.monotonic() + wait_hours * 3600
     async with httpx.AsyncClient() as client:
         llm = build_llm(settings, client)
         for pdf in pdfs:
@@ -150,13 +196,19 @@ async def run(sections_limit: int, update_baseline: bool) -> int:
             if hashlib.sha256(data).hexdigest() != pdf.sha256:
                 print(f"{pdf.id}: sha256 mismatch, refusing to score a different file")
                 return 2
-            results[pdf.id] = await score_pdf(data, llm, cache, sections_limit)
+            results[pdf.id] = await score_pdf(data, llm, cache, sections_limit, nli)
+            while results[pdf.id]["valid_rate"] < 1 and time.monotonic() < deadline:
+                print(f"{pdf.id}: the models are out of quota, waiting", flush=True)
+                await asyncio.sleep(QUOTA_PAUSE)
+                results[pdf.id] = await score_pdf(data, llm, cache, sections_limit, nli)
             cache.save(CACHE_FILE)  # keep progress if a later PDF hits the quota
-            print(pdf.id, json.dumps(results[pdf.id]))
+            print(pdf.id, json.dumps(results[pdf.id]), flush=True)
     baseline = json.loads(BASELINE.read_text()) if BASELINE.exists() else {}
     scored = {k: v for k, v in results.items() if v["score"] is not None}
     mean = round(sum(v["score"] for v in scored.values()) / len(scored), 1) if scored else None
     print(f"prompt {PROMPTS.version}  mean score {mean}")
+    if (rate := pass_rate(results.values())) is not None:
+        print(f"NLI pass rate {rate:.1%} (target {NLI_TARGET:.0%})")
     if update_baseline:
         merged = {**baseline.get("pdfs", {}), **scored}
         BASELINE.write_text(
@@ -164,7 +216,8 @@ async def run(sections_limit: int, update_baseline: bool) -> int:
         )
         print(f"baseline updated: {BASELINE}")
         return 0
-    problems = compare(results, baseline.get("pdfs", {}))
+    expected = {k: v for k, v in baseline.get("pdfs", {}).items() if not only or k in only}
+    problems = compare(results, expected)
     for problem in problems:
         print("REGRESSION", problem)
     return 1 if problems else 0
@@ -197,12 +250,14 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
     sub.add_parser("fetch", help="download the manifest's PDFs into data/golden/")
     run_p = sub.add_parser("run", help="score the golden PDFs and compare with the baseline")
-    run_p.add_argument("--sections", type=int, default=2, help="sections scored per PDF")
+    run_p.add_argument("--sections", type=int, default=1, help="sections scored per PDF")
+    run_p.add_argument("--only", nargs="+", default=[], help="ids of the PDFs to score")
     run_p.add_argument("--update-baseline", action="store_true")
+    run_p.add_argument("--wait", type=float, default=0, metavar="HOURS", help="wait for quota")
     args = parser.parse_args()
     if args.command == "fetch":
         sys.exit(asyncio.run(fetch()))
-    sys.exit(asyncio.run(run(args.sections, args.update_baseline)))
+    sys.exit(asyncio.run(run(args.sections, args.update_baseline, args.only, args.wait)))
 
 
 if __name__ == "__main__":
