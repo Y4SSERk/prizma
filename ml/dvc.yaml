@@ -33,3 +33,34 @@ stages:
     metrics:
       - metrics_kt.json:
           cache: false
+  grade_dataset:
+    cmd: python -m prizma_ml.grade dataset
+    deps:
+      - data/asap_sas.xlsx
+      - src/prizma_ml/grade.py
+      - ../libs/prizma-common/src/prizma_common/grading.py
+    params: [seed, grade]
+    outs: [build/grade.npz]
+  grade_train:
+    cmd: python -m prizma_ml.grade train
+    deps: [build/grade.npz, src/prizma_ml/grade.py]
+    params: [seed, grade]
+    outs: [build/grade_bundle]
+    metrics:
+      - metrics_grade.json:
+          cache: false
+  review_dataset:
+    cmd: python -m prizma_ml.review dataset
+    deps: [data/duolingo_traces.csv.gz, src/prizma_ml/review.py]
+    outs: [build/review.npz]
+  review_train:
+    cmd: python -m prizma_ml.review train
+    deps:
+      - build/review.npz
+      - src/prizma_ml/review.py
+      - ../libs/prizma-common/src/prizma_common/reviews.py
+    params: [review]
+    outs: [build/review_bundle]
+    metrics:
+      - metrics_review.json:
+          cache: false

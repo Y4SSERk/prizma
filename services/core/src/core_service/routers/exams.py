@@ -336,6 +336,7 @@ def _as_quizzes(exam: Exam) -> list[Quiz]:
                         concept_id=uuid.UUID(q["concept_id"]),
                         concept=q["concept"],
                         correct=q["correct"],
+                        answer=q["options"][q["correct"]],
                         explanation=q["explanation"],
                         page=q["page"],
                     )

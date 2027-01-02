@@ -13,6 +13,11 @@ kt:
   learning_rate: 0.05
   num_leaves: 31
   min_child_samples: 200
+grade:
+  per_question: 600     # of 17,207 in all: embedding every one takes minutes
+  c_grid: [0.01, 0.1, 1.0, 10.0]
+review:
+  l2: 0.0001
 gates:
   min_gain_over_baseline: 0.02
   max_p95_ms: 100

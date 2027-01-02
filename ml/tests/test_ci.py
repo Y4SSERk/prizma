@@ -9,7 +9,13 @@ from prizma_ml.paths import ROOT
 
 @pytest.fixture
 def copy(tmp_path):
-    for name in ("dvc.lock", "params.yaml", "metrics.json", "metrics_kt.json"):
+    for name in (
+        "dvc.lock",
+        "params.yaml",
+        "metrics.json",
+        "metrics_kt.json",
+        "metrics_grade.json",
+    ):
         shutil.copy(ROOT / name, tmp_path)
     shutil.copytree(ROOT / "labels", tmp_path / "labels")
     return tmp_path

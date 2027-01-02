@@ -1,11 +1,11 @@
-"""The promoted models (DIKW tagger, knowledge tracing): load ``@champion`` from MLflow.
+"""The promoted models (DIKW tagger, mastery, grader, review timing), from MLflow.
 
 MLflow runs only in the ``ml`` profile, so every champion is copied to the data volume and served
 from there while MLflow is off. A plain httpx client covers the calls needed; the mlflow package
 would add its weight to the image for that.
 
 A bundle is ``model.onnx`` + ``meta.json`` (classes, sha256 and what the input must be: the
-embedder for DIKW, the feature list for knowledge tracing).
+embedder for DIKW, the feature list for the others).
 """
 
 import asyncio
@@ -22,13 +22,14 @@ import numpy as np
 import onnxruntime as ort
 
 from inference_service.onnx_models import EMBEDDER_VERSION, EMBEDDING_DIM, make_session
-from prizma_common.kt import FEATURES
+from prizma_common import grading, kt, reviews
 
 log = logging.getLogger(__name__)
 
 FILES = ("model.onnx", "meta.json")
 ARTIFACT_DIR = "bundle"
 MAX_BUNDLE_BYTES = 20 * 1024 * 1024
+FEATURE_LISTS = {"kt": kt.FEATURES, "grade": grading.FEATURES, "review": reviews.FEATURES}
 
 
 class BundleError(Exception):
@@ -50,9 +51,10 @@ class TabularModel:
             if hashlib.sha256(onnx_file.read_bytes()).hexdigest() != meta["onnx_sha256"]:
                 raise BundleError("model.onnx does not match its recorded sha256")
             if "features" in meta:
-                if tuple(meta["features"]) != FEATURES:
+                expected = FEATURE_LISTS.get(name)
+                if tuple(meta["features"]) != expected:
                     raise BundleError("trained on a different feature list")
-                width = len(FEATURES)
+                width = len(expected)
             elif meta["embedder"] == EMBEDDER_VERSION:
                 width = EMBEDDING_DIM
             else:
@@ -64,12 +66,13 @@ class TabularModel:
         except Exception as exc:  # a broken artifact must never take the service down
             raise BundleError(f"{type(exc).__name__}: {exc}") from exc
         if probs.shape != (1, len(model.classes)):
-            raise BundleError(f"model returns {probs.shape}, expected {len(model.classes)} classes")
+            raise BundleError(f"model returns {probs.shape}, expected {len(model.classes)} columns")
         return model
 
     def predict(self, x: np.ndarray) -> np.ndarray:
-        name = self.session.get_inputs()[0].name
-        return self.session.run(["probabilities"], {name: x.astype(np.float32)})[0]
+        """One column per class. Classifiers also return their label, first: it is not read."""
+        name, output = self.session.get_inputs()[0].name, self.session.get_outputs()[-1].name
+        return self.session.run([output], {name: x.astype(np.float32)})[0]
 
 
 class ModelRegistry:

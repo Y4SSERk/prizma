@@ -1,10 +1,12 @@
-"""Learning rules as plain functions: MI scoring, next step, level unlocking, Leitner intervals."""
+"""Learning rules as plain functions: MI scoring, next step, level unlocking, review dates."""
 
 import json
 from collections.abc import Mapping, Sequence
 from datetime import datetime, timedelta
 from importlib.resources import files
 from typing import Literal
+
+from prizma_common.reviews import interval_days
 
 INTELLIGENCES: tuple[str, ...] = (
     "linguistic",
@@ -74,9 +76,17 @@ def level_unlocked(level: str, mastered: set[str]) -> bool:
 
 
 def next_review(
-    box: int | None, due_at: datetime | None, passed: bool, now: datetime
+    box: int | None,
+    due_at: datetime | None,
+    passed: bool,
+    now: datetime,
+    half_life: float | None = None,
 ) -> tuple[int, datetime]:
     """Leitner: a pass moves the card up one box, a miss sends it back to box 1.
+
+    With a ``half_life`` (days) from the review model, a passed card is due when the learner is
+    about to forget it; without one, after the fixed interval of its box. A miss is due tomorrow
+    either way.
 
     Passing again before the card is due changes nothing: repeating a quiz five times in a row is
     not spaced practice.
@@ -84,4 +94,6 @@ def next_review(
     if passed and box is not None and due_at is not None and due_at > now:
         return box, due_at
     new_box = min((box or 0) + 1, len(LEITNER_DAYS)) if passed else 1
+    if passed and half_life is not None:
+        return new_box, now + timedelta(days=interval_days(half_life))
     return new_box, now + timedelta(days=LEITNER_DAYS[new_box - 1])

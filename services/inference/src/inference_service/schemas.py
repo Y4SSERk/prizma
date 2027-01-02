@@ -3,6 +3,7 @@ from typing import Annotated, Any, Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from inference_service.onnx_models import EMBEDDING_DIM
+from prizma_common.grading import MAX_REFERENCES
 from prizma_common.kt import FEATURES
 
 MAX_ITEMS = 64
@@ -10,7 +11,8 @@ Text = Annotated[str, Field(min_length=1, max_length=8000)]
 Finite = Annotated[float, Field(allow_inf_nan=False)]
 Vector = Annotated[list[Finite], Field(min_length=EMBEDDING_DIM, max_length=EMBEDDING_DIM)]
 Level = Literal["data", "information", "knowledge", "wisdom"]
-ModelName = Literal["dikw", "kt"]
+Grade = Literal["wrong", "partial", "right"]
+ModelName = Literal["dikw", "kt", "grade", "review"]
 
 
 class _In(BaseModel):
@@ -86,6 +88,52 @@ class MasteryPrediction(BaseModel):
 class MasteryOut(BaseModel):
     model_version: str
     predictions: list[MasteryPrediction]
+
+
+Answer = Annotated[str, Field(min_length=1, max_length=2000)]
+
+
+class OpenAnswer(_In):
+    """An answer in the learner's own words, and what a right one says."""
+
+    answer: Answer
+    references: list[Answer] = Field(min_length=1, max_length=MAX_REFERENCES)
+
+
+class GradeIn(_In):
+    items: list[OpenAnswer] = Field(min_length=1, max_length=16)
+
+
+class GradePrediction(BaseModel):
+    id: str
+    grade: Grade
+    probabilities: dict[str, float]
+
+
+class GradeOut(BaseModel):
+    model_version: str
+    predictions: list[GradePrediction]
+
+
+class AnswerRecord(_In):
+    """A learner's answers on one concept so far."""
+
+    right: int = Field(ge=0, le=100_000)
+    wrong: int = Field(ge=0, le=100_000)
+
+
+class ReviewIn(_In):
+    items: list[AnswerRecord] = Field(min_length=1, max_length=MAX_ITEMS)
+
+
+class ReviewPrediction(BaseModel):
+    id: str
+    half_life_days: float
+
+
+class ReviewTimesOut(BaseModel):
+    model_version: str
+    predictions: list[ReviewPrediction]
 
 
 class LoggedPrediction(BaseModel):

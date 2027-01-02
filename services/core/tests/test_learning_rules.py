@@ -99,3 +99,10 @@ def test_repeating_before_the_due_date_is_not_spaced_practice():
     due = NOW + timedelta(days=3)
     assert next_review(2, due, True, NOW) == (2, due)
     assert next_review(2, due, False, NOW)[0] == 1
+
+
+def test_a_half_life_sets_the_date_of_a_passed_card_only():
+    box, due = next_review(None, None, True, NOW, half_life=30)
+    assert box == 1 and timedelta(days=7) < due - NOW < timedelta(days=7.1)
+    assert next_review(box, due, True, NOW, half_life=30) == (box, due)  # not due yet
+    assert next_review(box, due, False, NOW, half_life=30) == (1, NOW + timedelta(days=1))

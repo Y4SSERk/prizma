@@ -128,6 +128,10 @@ class FakeServices:
         self.mastery: float | None = None  # fixed answer; None: the share correct on the concept
         self.features: list[list[float]] = []
         self.predictions = 0
+        self.half_life: float | None = None  # days; None: no review model promoted
+        self.records: list[dict[str, int]] = []
+        self.grade = "partial"
+        self.open_answers: list[dict] = []
 
     def add_quiz(
         self,
@@ -153,6 +157,7 @@ class FakeServices:
                     "concept_id": cid,
                     "concept": name,
                     "correct": 1,
+                    "answer": name,
                     "explanation": f"because {name}",
                     "page": 3,
                 }
@@ -238,6 +243,15 @@ class FakeServices:
             quiz = self.quizzes.get(last)
             return httpx.Response(200, json=quiz) if quiz else httpx.Response(404)
         items = json.loads(request.content)["items"]
+        if last == "review":
+            self.records = items
+            if self.half_life is None:
+                return httpx.Response(503)
+            days = [{"id": "0" * 32, "half_life_days": self.half_life} for _ in items]
+            return httpx.Response(200, json={"model_version": "1", "predictions": days})
+        if last == "grade":
+            self.open_answers += items
+            return httpx.Response(200, json={"predictions": [{"grade": self.grade}]})
         self.features = items
         out = []
         for features in items:

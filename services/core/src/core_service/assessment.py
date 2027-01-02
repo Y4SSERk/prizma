@@ -2,11 +2,12 @@
 
 - grade: compare each answer with the key from content-service (F12).
 - trace: replay the learner's history and ask inference-service for the mastery of every concept
-  in the quiz (F13). Without the model, a smoothed share correct stands in for it, so learning
-  never stops because inference-service is down.
+  in the quiz (F13), and how long each will be remembered (F15). Without the models, a smoothed
+  share correct and fixed intervals stand in, so learning never stops because of them.
 - decide: remediate, review or advance, per concept and for the level (F14).
 """
 
+import asyncio
 import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
@@ -42,6 +43,7 @@ class ConceptResult:
     estimate: MasteryEstimate
     first_answer_correct: bool  # the outcome of the previous prediction on this concept
     passed: bool  # every question on it was right
+    half_life: float | None  # days; None: fixed review intervals
     next_step: NextStep
 
 
@@ -55,6 +57,7 @@ class AssessmentState(TypedDict, total=False):
     priors: Mapping[uuid.UUID, float]
     graded: list[Graded]
     estimates: dict[uuid.UUID, MasteryEstimate]
+    half_lives: dict[uuid.UUID, float]
     concepts: list[ConceptResult]
 
 
@@ -79,11 +82,21 @@ def make_trace(clients: ServiceClients):
             learner.observe((g.question.concept_id, level), g.correct)
         concepts = list(dict.fromkeys(g.question.concept_id for g in state["graded"]))
         features = [learner.features((c, level), state["priors"][c]) for c in concepts]
-        try:
-            estimates = await clients.mastery(features)
-        except ServiceUnavailable:
+        estimates, half_lives = await asyncio.gather(
+            clients.mastery(features),
+            clients.half_lives([learner.counts((c, level)) for c in concepts]),
+            return_exceptions=True,
+        )
+        for failure in (estimates, half_lives):
+            if isinstance(failure, BaseException) and not isinstance(failure, ServiceUnavailable):
+                raise failure
+        if isinstance(estimates, BaseException):
             estimates = [MasteryEstimate(f[SKILL_RATE], None, FALLBACK) for f in features]
-        return {"estimates": dict(zip(concepts, estimates, strict=True))}
+        known = {} if isinstance(half_lives, BaseException) else half_lives
+        return {
+            "estimates": dict(zip(concepts, estimates, strict=True)),
+            "half_lives": dict(zip(concepts, known, strict=True)) if known else {},
+        }
 
     return trace
 
@@ -99,6 +112,7 @@ def decide(state: AssessmentState) -> AssessmentState:
                 estimate=estimate,
                 first_answer_correct=answers[0].correct,
                 passed=all(g.correct for g in answers),
+                half_life=state["half_lives"].get(concept_id),
                 next_step=next_step(estimate.p),
             )
         )

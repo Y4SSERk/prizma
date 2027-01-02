@@ -228,3 +228,79 @@ async def test_attempts_keep_the_order_of_the_questions(client, learner, service
     stored = select(Attempt.question_id).where(Attempt.user_id == uuid.UUID(user["id"]))
     asked = [uuid.UUID(q["id"]) for q in quiz["questions"]]
     assert list(await session.scalars(stored.order_by(Attempt.seq))) == asked
+
+
+async def test_reviews_follow_the_half_life_and_fall_back_to_fixed_steps(client, learner, services):
+    user, auth = learner
+
+    async def days_to_review(**kw) -> set[int]:
+        quiz = services.add_quiz(user["id"])
+        assert (await submit(client, auth, quiz, **kw)).status_code == 201
+        rows = (await client.get("/reviews?due_only=false", headers=auth)).json()
+        return {
+            round((datetime.fromisoformat(r["due_at"]) - datetime.now(UTC)) / timedelta(days=1))
+            for r in rows
+            if r["quiz_id"] == quiz["id"]
+        }
+
+    assert await days_to_review() == {1}  # no review model: box 1
+    services.half_life = 50.0
+    assert await days_to_review() == {12}
+    assert services.records == [{"right": 3, "wrong": 0}] * 2  # these answers are counted
+    assert await days_to_review(wrong={0, 3}) == {1}  # a miss comes back tomorrow
+
+
+async def open_answer(client, headers, quiz, n=0, text="Cells store energy in it"):
+    body = {"quiz_id": quiz["id"], "question_id": quiz["questions"][n]["id"], "answer": text}
+    return await client.post("/open-answers", json=body, headers=headers)
+
+
+async def test_an_answer_in_your_own_words(client, learner, services, session):
+    user, auth = learner
+    quiz = services.add_quiz(user["id"])
+    await submit(client, auth, quiz, wrong={0})
+    before = (await client.get("/progress", headers=auth)).json()
+    resp = await open_answer(client, auth, quiz, n=1)
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {
+        "grade": "partial",
+        "reference": "because atp",
+        "missing": [],
+        "page": 3,
+    }
+    sent = {"answer": "Cells store energy in it", "references": ["atp because atp"]}
+    assert services.open_answers == [sent]
+    assert (await client.get("/progress", headers=auth)).json() == before  # practice only
+
+
+async def test_open_answers_never_leak_the_key(client, learner, services, api):
+    user, auth = learner
+    quiz = services.add_quiz(user["id"])
+    assert (await open_answer(client, auth, quiz)).status_code == 403  # not answered yet
+    await submit(client, auth, quiz, wrong={0})
+    resp = await open_answer(client, auth, quiz)  # answered wrong
+    assert resp.status_code == 403 and "because" not in resp.text
+    _, stranger = await api.user()
+    assert (await open_answer(client, stranger, quiz, n=1)).status_code == 404
+    assert (await open_answer(client, {}, quiz, n=1)).status_code == 401
+    other = services.add_quiz(user["id"])
+    mixed = {**quiz, "questions": other["questions"]}
+    assert (await open_answer(client, auth, mixed)).status_code == 404
+    assert services.open_answers == []
+
+
+@pytest.mark.parametrize("text", ["", "   ", "x" * 1501, "a\x00b"])
+async def test_bad_open_answers_are_422(client, learner, services, text):
+    user, auth = learner
+    quiz = services.add_quiz(user["id"])
+    await submit(client, auth, quiz)
+    assert (await open_answer(client, auth, quiz, text=text)).status_code == 422
+
+
+async def test_open_answers_without_the_model(client, learner, services):
+    user, auth = learner
+    quiz = services.add_quiz(user["id"])
+    await submit(client, auth, quiz)
+    services.inference_down = True
+    resp = await open_answer(client, auth, quiz)
+    assert resp.status_code == 503 and "because" not in resp.text
