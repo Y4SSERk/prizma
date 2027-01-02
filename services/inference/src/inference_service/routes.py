@@ -18,6 +18,9 @@ from inference_service.schemas import (
     DikwPrediction,
     EmbedIn,
     EmbedOut,
+    GradeIn,
+    GradeOut,
+    GradePrediction,
     GroupsIn,
     GroupsOut,
     LabelsIn,
@@ -33,12 +36,16 @@ from inference_service.schemas import (
     NliPrediction,
     ProfileGroup,
     ReloadOut,
+    ReviewIn,
+    ReviewPrediction,
+    ReviewTimesOut,
 )
+from prizma_common import grading, reviews
 from prizma_common.apikeys import CallerKey, require_key
 from prizma_common.kt import FEATURES
 
-DIKW, KT = "dikw", "kt"
-MODELS = (DIKW, KT)
+DIKW, KT, GRADE, REVIEW = "dikw", "kt", "grade", "review"
+MODELS = (DIKW, KT, GRADE, REVIEW)
 
 MODEL_LATENCY = Histogram(
     "prizma_model_latency_seconds",
@@ -161,6 +168,83 @@ async def predict_mastery(
     return MasteryOut(
         model_version=model.version,
         predictions=[MasteryPrediction(id=i, p=p) for i, p in zip(ids, results, strict=True)],
+    )
+
+
+@router.post("/predict/grade", response_model=GradeOut)
+async def predict_grade(
+    body: GradeIn, registry: RegistryDep, embedder: EmbedderDep, log: LogDep, simulated: Simulated
+) -> GradeOut:
+    """Wrong, partly right or right, by comparison with reference answers. An estimate for
+    practice: it agrees with human raters far less than they agree with each other."""
+    model = registry.models.get(GRADE)
+    if model is None:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, "no grading model promoted yet")
+    # Several answers to one question share its references: each text is embedded once.
+    texts = list(dict.fromkeys(t for i in body.items for t in (i.answer, *i.references)))
+    vectors, embed_ms = await _timed("embedder", embedder.version, embedder.embed, texts)
+    row = {text: n for n, text in enumerate(texts)}
+    x = np.array(
+        [
+            grading.features(
+                i.answer,
+                i.references,
+                [float(vectors[row[i.answer]] @ vectors[row[r]]) for r in i.references],
+            )
+            for i in body.items
+        ],
+        dtype=np.float32,
+    )
+    probs, model_ms = await _timed(GRADE, model.version, model.predict, x)
+    results = []
+    for item, p in zip(body.items, probs, strict=True):
+        grade = "wrong" if grading.is_empty(item.answer) else model.classes[int(p.argmax())]
+        results.append((grade, dict(zip(model.classes, _round(p), strict=True))))
+    rows = [
+        PredictionRow(  # the answer itself is never stored
+            input_hash=_hash(v.tobytes()),
+            features=dict(zip(grading.FEATURES, (round(float(f), 5) for f in v), strict=True)),
+            prediction={"grade": grade, "probabilities": p},
+        )
+        for v, (grade, p) in zip(x, results, strict=True)
+    ]
+    ids = await asyncio.to_thread(
+        log.write, GRADE, model.version, rows, embed_ms + model_ms, simulated
+    )
+    return GradeOut(
+        model_version=model.version,
+        predictions=[
+            GradePrediction(id=i, grade=grade, probabilities=p)
+            for i, (grade, p) in zip(ids, results, strict=True)
+        ],
+    )
+
+
+@router.post("/predict/review", response_model=ReviewTimesOut)
+async def predict_review(
+    body: ReviewIn, registry: RegistryDep, log: LogDep, simulated: Simulated
+) -> ReviewTimesOut:
+    """How long a learner will remember each concept: its half-life in days."""
+    model = registry.models.get(REVIEW)
+    if model is None:  # not a failure: core-service then uses fixed intervals, at every quiz
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "no review model promoted yet")
+    x = np.array([reviews.features(i.right, i.wrong) for i in body.items], dtype=np.float32)
+    days, ms = await _timed(REVIEW, model.version, model.predict, x)
+    results = [round(float(d), 4) for d in days[:, 0]]
+    rows = [
+        PredictionRow(
+            input_hash=_hash(v.tobytes()),
+            features=dict(zip(reviews.FEATURES, (round(float(f), 5) for f in v), strict=True)),
+            prediction={"half_life_days": d},
+        )
+        for v, d in zip(x, results, strict=True)
+    ]
+    ids = await asyncio.to_thread(log.write, REVIEW, model.version, rows, ms, simulated)
+    return ReviewTimesOut(
+        model_version=model.version,
+        predictions=[
+            ReviewPrediction(id=i, half_life_days=d) for i, d in zip(ids, results, strict=True)
+        ],
     )
 
 

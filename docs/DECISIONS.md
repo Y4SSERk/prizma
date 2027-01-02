@@ -278,7 +278,7 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
   course's other concepts. A meaning must be supported by a passage that names the concept. Never
   for an exam, which has to be the same quality for everyone.
 - **Order.** The model uses the whole CPU, so one call runs at a time: the page being read first,
-  then the quiz, then the other sections.
+  then the concepts and the quiz, then the other sections.
 - **Measured** with every hosted call refused, 11-page PDF: first page after 58 to 138 s, quiz of 10
   questions after 158 s. Turn it off with `LOCAL_DRAFTS=false`.
 
@@ -295,7 +295,14 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
 - **Languages.** Lessons and quizzes are written in the language of the PDF. The stop words and
   definition patterns cover eight languages; the NLI and DIKW models are English, so other languages
   skip the grounding check. Right-to-left text is laid out from the right.
-- **The file is deleted once the course is ready**: only its text is used afterwards.
+- **Time, without the AI** (worker container, i5-8365U): 0.02 to 0.6 s for typed courses, 2 s for 512
+  pages, 0.7 to 1 s per scanned page. Other Tesseract settings were no faster, and more pages at once
+  do not fit in the worker's memory.
+- **The course opens once its text is stored**, about a second after the upload. Choosing the concepts
+  takes an LLM call of 3 to 8 s, or 20 to 60 s on the local model, and the first lesson does not need
+  it: key phrases found in the text guide it, and both calls run side by side. A quiz asked for
+  before the concepts are there waits for them.
+- **The file is deleted once the concepts are chosen**: only its text is used afterwards.
 - One worker slot is kept for reading new uploads, so a PDF never waits behind long lesson jobs, and
   erasing a course stops its running job instead of spending more tokens on it.
 
@@ -362,15 +369,90 @@ build was not measured at the calmer pace.
 - **Left:** while everybody arrives and ten lessons are written, pages take longer than 200 ms. A
   stack sampler found no code that blocks: the CPU is full.
 
+## D31 · Answers in the learner's own words (week 12)
+
+Under a quiz question answered right, a learner can say it in their own words. inference-service
+compares the text with the answer and returns wrong, partly right or right.
+
+- **Model:** logistic regression on six measures of closeness to a reference answer: the embedding
+  cosine, and the shares of words, word pairs and 4-letter pieces in common. Trained on 4,200
+  answers to 7 school questions, each compared with one to three full-mark answers.
+- **Result on 3 questions never seen** (1,800 answers, quadratic weighted kappa averaged over the
+  questions): **0.428**, against 0.120 for the TF-IDF baseline. Two people agree at 0.841.
+- **So it is practice only.** It is half as good as a second person. It changes neither mastery nor
+  marks, the page calls it an estimate, and it stands next to the answer itself.
+- **Length is left out.** With it, cross-validation gains 0.006 (0.365 against 0.359), and the model
+  marks a short right answer wrong.
+- **What it cannot see:** a denial. "Vapour cools into water" for a question on evaporation is
+  partly right to it, because the words are the same. The NLI model was tried for this and added
+  nothing reliable (0.248 against 0.221 on 555 answers, at 0.3 s each).
+- **Privacy:** answers are not stored. The prediction log keeps the six measures.
+- **The key does not leak:** the answer comes back only for a question already answered right.
+- **Data:** the specification's ASAP-SAS set, from Zenodo (10.5281/zenodo.7641696, CC BY 4.0). It
+  has no model answers, hence the full-mark answers as references.
+
+## D32 · When to review (week 12)
+
+The half-life model is built, and **not trained yet**: fixed Leitner intervals still run.
+
+- **Model:** how long a memory lasts grows with right answers and shrinks with wrong ones (half-life
+  regression). The next review comes when recall is expected to fall to 85%, after 1 to 60 days.
+- **Missing:** the Duolingo log (361 MB). Its site asks for a browser, so a person downloads it, then
+  `make review-data FILE=...` keeps a sample and trains. `make train` leaves this step out.
+- **Gate:** promotion wants a lower recall error than Leitner on later days. Until a model passes,
+  the service has none and core uses the fixed intervals, as it also does when inference is away.
+- **Tested so far** on made-up histories only: it finds the weights they were made with.
+- **Monitoring** covers the tagger and knowledge tracing only: nobody marks the practice answers, and
+  this model has no traffic.
+
+## D33 · Is the MI test sound? (week 14)
+
+`make validate-mi` exports the anonymous answers and checks them: Cronbach's alpha per
+intelligence, how many factors they hold (parallel analysis) and whether each statement belongs to
+its own, then a confirmatory model of nine related intelligences (CFI, RMSEA, SRMR).
+
+- **Not run on real people yet.** It needs 200 respondents and refuses fewer; with 400 it tests on
+  one half what it found in the other. Until then the profile is a preference, not a measurement.
+- **The tool itself is tested** on made-up answers whose structure is known: it recovers it, and it
+  rejects statements filed under the wrong intelligence, weak ones and repeated ones.
+- Maximum likelihood on numpy and scipy, both already here: no new dependency. Answers from 1 to 5
+  are treated as numbers.
+
+## D34 · The golden set, with both models (week 15)
+
+Scoring 25 PDFs takes more than a day of the free hosted quota, so the whole set was scored with the
+local backup (`golden run --local`, about 2.5 minutes a PDF) and the hosted model on the first three.
+One section per PDF, Data and Information, three formats each.
+
+| | Hosted, 3 PDFs | Local, the same 3 | Local, all 25 |
+| --- | --- | --- | --- |
+| Score (0 to 100) | 77.9 | 72.5 | 73.2 (57.4 to 87.1) |
+| Formats that pass the fact check | 17 of 18 | 18 of 18 | 150 of 150 |
+
+- Every PDF gave valid lessons in every format. None failed or had to be skipped.
+- The local pass rate is partly by construction: claims the NLI model rejects are dropped before the
+  lesson is laid out, so what is left passes. The price shows in the concepts: its lessons name fewer
+  of the section's key ideas.
+- The two models are never mixed: each has its own cache, and the baseline of the nightly test holds
+  hosted scores of the current prompt only. PDFs without a baseline are scored, not compared.
+
+## D35 · One hosted model each
+
+The concepts and the first lesson are asked for at the same moment, and a free model allows 8K tokens
+a minute: together they did not fit. The lesson went to the small model, which ran out of room, and
+then waited. Now the small model chooses the concepts, which it does as well as the large one on the
+golden PDFs, and the large one's minute is kept for the lesson. On the local model, one call runs at
+a time and the lesson goes first. **Not timed yet with a full quota.**
+
 ## Measured against the acceptance targets
 
-On the development laptop (i5-8365U, 8 GB for Docker), 2027-01-01. "Mock" is the kind cluster with
+On the development laptop (i5-8365U, 8 GB for Docker), 2027-01-01 and 02. "Mock" is the kind cluster with
 a mock LLM: it shows what our own code costs, not what a learner waits with a real model.
 
 | Target | Result | Met |
 | --- | --- | --- |
-| First 3 formats of a 30-page PDF in < 60 s | 34 pages: 7.8 s with quota left, 61.8 s with the main model's daily quota used up (before D21). Scan of 11 pages with the mock: 13.1 s | Only with quota left |
-| An opened level in < 20 s | 52.5 s for a script that answers the first quiz at once, so the minute's quota is still in use. Learner-first calls and fewer rewrites came after that run and are not measured yet. Mock: 0.6 s | **No** |
+| First 3 formats of a 30-page PDF in < 60 s | 34 pages: 7.8 s with quota left. With no quota at all, the local model: 43 to 79 s on 10 to 19 pages; 93 s on 34 pages when the quota ran out halfway, before D35. The course opens in about 1 s. Mock: 2.5 s | Only with quota left |
+| An opened level in < 20 s | 2.3 s for one section by the hosted model; 145 s by the local one. Mock: 0.5 s | Only with quota left |
 | API p95 under 200 ms, 50 learners | 101 ms once everybody has arrived, 788 ms with the first 20 s. Missed when the laptop is hot (D30) | **Only once settled** |
 | A re-upload costs 0 tokens | 0 calls, all formats from the cache | Yes |
 | Teacher, class code, shared lesson | Smoke test, Compose and kind | Yes |
@@ -379,25 +461,25 @@ a mock LLM: it shows what our own code costs, not what a learner waits with a re
 | Models beat their baselines | DIKW 0.546 against 0.387 (labels by an LLM, see D12), KT AUC 0.758 against 0.620 | Yes |
 | Promote and rollback live within 60 s | 22 s and 19 s. The drill set the alias by hand to an identical copy, because the gate refuses a model that is not better | Yes |
 | Drift simulation fires both alerts | Both fire in Prometheus and Grafana; usual traffic fires none | Yes |
-| CI on every PR in < 5 min, CD to kind | CI takes 70 to 90 s on GitHub. CD runs only after a merge to main: its kind smoke test passes on the laptop | **CD not run yet** |
+| CI on every PR in < 5 min, CD to kind | CI takes 70 to 110 s on GitHub. CD builds and publishes the four images, then passes the smoke test on a new kind cluster in about 2 min. Its first run failed: content had asked core for the API keys before core was up, and refused calls until the next try. A call now loads them itself | Yes |
 | `app` profile <= 1.5 GB RAM | About 0.75 GB; 1.1 GB right after a 31 MB and a 512-page upload | Yes |
-| <= 35K tokens per 30-page lesson | 34 pages, 8 of 10 sections, 3 levels on the first ones: about 105K, 35K of it cached prompt. The run rewrote far more formats than the rule does now; not measured since | **No** |
-| >= 95% NLI pass rate on the golden set | 22 of 24 formats (92%) on the first 2 of 9 golden PDFs; the quota ended there | **Not yet** |
+| <= 35K tokens per 30-page lesson | 34 pages read to the end at two levels: about 50K, estimated from real calls (15K is the text itself). The quota never allowed a whole run. A learner who reads three sections spends about 18K | **No** |
+| >= 95% NLI pass rate on the golden set | Hosted model: 17 of 18 formats (94%) on 3 PDFs, where the free quota ended. Local model: 150 of 150 on all 25 PDFs, but its rejected claims are removed first (D34) | **Local yes, hosted just under, on 3 PDFs** |
 
 `scripts/smoke.py` compares the 35K target with the tokens the provider did not serve from its
-cache, and prints both figures; the 105K above counts everything.
+cache, and prints both figures.
 
-**Lesson quality, before and after the longer prompt** (72 and 40 formats, different sections, so
-an indication only): 1.6 to 2.5 blocks per format, about 70% more text, and 47% to 10% of formats
-with a single block. Share of claims the NLI model finds in the source: Data 0.93 to 0.87,
-Information 0.77 to 0.76, Knowledge 0.55 (not scored before). `gpt-oss-20b` scores lower than
-`gpt-oss-120b`.
+**Lesson quality, three versions of the prompt** on the same three sections (water cycle and
+photosynthesis, 18 formats each, Data and Information):
 
-**Same sections, old and new prompt** (2 golden PDFs, 24 formats each): 47 to 75 words, 1.9 to 2.2
-blocks, 49 to 96 factual claims, of which the NLI model supports 67% and 70%. 6 and 7 formats have a
-single block, and 75 words is still under the 100 the prompt asks for. Golden score: photosynthesis
-80.0 to 81.0, water cycle 79.2 to 74.4, which is more than the 2 points allowed. The baseline is
-unchanged, so the nightly golden test will report it until the prompt or the baseline is reviewed.
+| Prompt | Words per format | Claims the NLI model finds in the source | Formats flagged |
+| --- | --- | --- | --- |
+| First | 43 | 63% | 3 |
+| Longer lessons | 75 | 53% | 2 |
+| Longer, and each sentence checked against a passage (current) | 78 | 73% | 1 |
+
+The prompt asks for 100 words or more, so lessons are still short: asking again costs a call per
+section, and the free quota is better spent on the next section.
 
 Test coverage of the services and the shared library: 88% (gate: 70%).
 

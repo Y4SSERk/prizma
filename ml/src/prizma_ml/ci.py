@@ -62,6 +62,9 @@ def check_metrics(root: Path) -> list[str]:
         problems.append(f"dikw: macro-F1 {dikw['val_macro_f1']} does not beat {best}")
     if kt["val_auc"] <= kt["baseline_val_auc"]:
         problems.append(f"kt: AUC {kt['val_auc']} does not beat {kt['baseline_val_auc']}")
+    grade = json.loads((root / "metrics_grade.json").read_text(encoding="utf-8"))
+    if grade["cv_qwk"] <= grade["baseline_cv_qwk"]:
+        problems.append(f"grade: QWK {grade['cv_qwk']} does not beat {grade['baseline_cv_qwk']}")
     return problems
 
 

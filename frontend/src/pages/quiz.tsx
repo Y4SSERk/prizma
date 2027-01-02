@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { api, ApiError } from "../api";
 import { useAction, useLoad } from "../hooks";
-import { ADVANCE_FROM, direction, levelName, STEP_TEXT } from "../learning";
-import type { Attempt, Level, Question, Quiz } from "../types";
+import { ADVANCE_FROM, direction, levelName, OPEN_TEXT, STEP_TEXT } from "../learning";
+import type { Attempt, Level, OpenAnswer, Question, Quiz } from "../types";
 import { Failure, Link, Mastery, Problem, Waiting, Writing } from "../ui";
 
 function Advice({ result, courseId }: { result: Attempt; courseId: string }) {
@@ -158,6 +158,7 @@ export function QuizPage({
         {questions.map((q) => (
           <QuestionItem
             key={q.id}
+            quizId={quiz.data!.quiz_id!}
             question={q}
             choice={choices[q.id]}
             answer={result?.answers.find((a) => a.question_id === q.id)}
@@ -186,12 +187,72 @@ export function QuizPage({
   );
 }
 
+/** Practice only: an estimate next to the answer itself, never a mark. */
+function OwnWords({ quizId, question }: { quizId: string; question: Question }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  const [found, setFound] = useState<OpenAnswer>();
+  const { busy, error, run } = useAction();
+  if (!open) {
+    return (
+      <button type="button" className="quiet" onClick={() => setOpen(true)}>
+        Say it in your own words
+      </button>
+    );
+  }
+  const check = () =>
+    run(async () => {
+      setFound(
+        await api.post<OpenAnswer>("/core/open-answers", {
+          quiz_id: quizId,
+          question_id: question.id,
+          answer: text,
+        }),
+      );
+    });
+  return (
+    <div className="own-words">
+      <label>
+        Your own words
+        <textarea
+          rows={3}
+          maxLength={1500}
+          autoFocus
+          dir="auto"
+          value={text}
+          onChange={(event) => {
+            setText(event.target.value);
+            setFound(undefined);
+          }}
+        />
+      </label>
+      <button type="button" disabled={busy || !text.trim()} onClick={() => void check()}>
+        {busy ? "Reading" : "Compare with the answer"}
+      </button>
+      {error && <Problem>{error}</Problem>}
+      {found && (
+        <div aria-live="polite" className="verdict">
+          <p>
+            <strong className={found.grade}>{OPEN_TEXT[found.grade]}</strong> This is an estimate
+            and does not count: compare it with the answer above.
+          </p>
+          {found.grade !== "right" && found.missing.length > 0 && (
+            <p>You did not mention: {found.missing.join(", ")}.</p>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function QuestionItem({
+  quizId,
   question,
   choice,
   answer,
   choose,
 }: {
+  quizId: string;
   question: Question;
   choice: number | undefined;
   answer: Attempt["answers"][number] | undefined;
@@ -226,6 +287,7 @@ function QuestionItem({
           )}
         </p>
       )}
+      {answer?.correct && <OwnWords quizId={quizId} question={question} />}
     </li>
   );
 }

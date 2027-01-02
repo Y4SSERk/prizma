@@ -126,5 +126,12 @@
   "source_url": "https://drive.usercontent.google.com/download?id=1NNXHFRxcArrU0ZJSb9BIL56vmUt5FhlE&export=download&confirm=t",
   "license": "Free for research with citation; not redistributed here",
   "sha256": "162ef8d2d28bcbfea6591a282994062bd8d5eaa00636544292a0d268dca6e5da"
+ },
+ "open_answers": {
+  "title": "ASAP-SAS short answers, each scored by two raters",
+  "page": "https://doi.org/10.5281/zenodo.7641696",
+  "source_url": "https://zenodo.org/api/records/7641696/files/short_answers.xlsx/content",
+  "license": "CC BY 4.0 (Zenodo record)",
+  "sha256": "7864fd5d6e70e52de98fa6960958de56531820016820bd159d60780f84027126"
  }
 }

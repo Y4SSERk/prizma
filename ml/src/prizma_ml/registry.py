@@ -23,24 +23,41 @@ import pandas as pd
 
 from inference_service.onnx_models import Embedder
 from inference_service.registry import TabularModel
-from prizma_ml import kt
+from prizma_ml import grade, kt, review
 from prizma_ml.evaluate import bootstrap_ci, macro_f1, rule_baseline
 from prizma_ml.paths import (
     BUNDLE,
     DATASET,
+    GRADE_BUNDLE,
+    GRADE_DATASET,
+    GRADE_METRICS,
     KT_BUNDLE,
     KT_DATASET,
     KT_METRICS,
     METRICS,
     MODELS,
+    REVIEW_BUNDLE,
+    REVIEW_DATASET,
+    REVIEW_METRICS,
     ROOT,
     params,
     read_rows,
 )
 from prizma_ml.schemas import DATASET_SCHEMA
 
-MODEL_NAMES = ("dikw", "kt")
-TEST_METRIC = {"dikw": "test_macro_f1", "kt": "test_auc"}
+FILES = {  # what training leaves behind: metrics, dataset, bundle
+    "dikw": (METRICS, DATASET, BUNDLE),
+    "kt": (KT_METRICS, KT_DATASET, KT_BUNDLE),
+    "grade": (GRADE_METRICS, GRADE_DATASET, GRADE_BUNDLE),
+    "review": (REVIEW_METRICS, REVIEW_DATASET, REVIEW_BUNDLE),
+}
+MODEL_NAMES = tuple(FILES)
+TEST_METRIC = {
+    "dikw": "test_macro_f1",
+    "kt": "test_auc",
+    "grade": "test_qwk",
+    "review": "test_mae",
+}
 REFERENCE_ROWS = 5000
 
 
@@ -89,15 +106,17 @@ def check_gates(
     p95: float,
     gates: dict,
     metric: str = "Macro-F1",
+    lower_is_better: bool = False,
 ) -> list[str]:
     """Reasons to refuse; empty means pass."""
     problems = []
-    if challenger - baseline < gates["min_gain_over_baseline"]:
+    sign = -1 if lower_is_better else 1
+    if sign * (challenger - baseline) < gates["min_gain_over_baseline"]:
         problems.append(
             f"{metric} {challenger:.3f} does not beat the best baseline {baseline:.3f}"
             f" by {gates['min_gain_over_baseline']:.2f}"
         )
-    if champion is not None and challenger <= champion:
+    if champion is not None and sign * (challenger - champion) <= 0:
         problems.append(f"{metric} {challenger:.3f} does not beat @champion {champion:.3f}")
     if p95 > gates["max_p95_ms"]:
         problems.append(f"p95 {p95:.1f} ms is over {gates['max_p95_ms']} ms")
@@ -107,7 +126,7 @@ def check_gates(
 class DikwTest:
     """The frozen DIKW test set: Macro-F1 against the majority class and the keyword rules."""
 
-    metric, label = "test_macro_f1", "Macro-F1"
+    metric, label, lower_is_better = "test_macro_f1", "Macro-F1", False
 
     def __init__(self, embedder=None) -> None:
         df = DATASET_SCHEMA.validate(read_rows(DATASET))
@@ -130,7 +149,7 @@ class DikwTest:
 class KtTest:
     """Held-out students: AUC against the per-concept historical accuracy."""
 
-    metric, label = "test_auc", "AUC"
+    metric, label, lower_is_better = "test_auc", "AUC", False
 
     def __init__(self, _embedder=None) -> None:
         self.x, self.y = kt.load_split("test")
@@ -150,7 +169,55 @@ class KtTest:
         )
 
 
-TESTS = {"dikw": DikwTest, "kt": KtTest}
+class GradeTest:
+    """Three held-out questions: quadratic weighted kappa against TF-IDF cosine."""
+
+    metric, label, lower_is_better = "test_qwk", "QWK", False
+
+    def __init__(self, _embedder=None) -> None:
+        self.data = grade.load_split("test")
+        self.x, self.y = self.data["x"], self.data["y"]
+        self.baselines = {"tfidf_cosine": self._kappa(grade.baseline_grades(self.data))}
+
+    def _kappa(self, predicted: np.ndarray) -> float:
+        return grade.mean_kappa(self.y, predicted, self.data["question"])
+
+    def score(self, model: TabularModel) -> float:
+        return self._kappa(model.predict(self.x).argmax(axis=1))
+
+    def details(self, model: TabularModel) -> dict:
+        predicted, question = model.predict(self.x).argmax(axis=1), self.data["question"]
+        by_question = {
+            int(q): round(grade.kappa(self.y[question == q], predicted[question == q]), 3)
+            for q in np.unique(question)
+        }
+        return {
+            "by_question": by_question,
+            "human_raters": round(self._kappa(self.data["second"]), 4),
+        }
+
+
+class ReviewTest:
+    """The last weeks of practice: mean error on recall against the fixed Leitner intervals."""
+
+    metric, label, lower_is_better = "test_mae", "MAE", True
+
+    def __init__(self, _embedder=None) -> None:
+        self.data = review.load_split("test")
+        self.x, self.y = self.data["x"], self.data["y"]
+        found = review.baselines(self.data, float(review.load_split("train")["y"].mean()))
+        self.average = found.pop("average")  # reported, not a schedule anyone could follow
+        self.baselines = found
+
+    def score(self, model: TabularModel) -> float:
+        half_life = model.predict(self.x)[:, 0].astype(float)
+        return review.mae(self.y, review.recall(half_life, self.data["days"]))
+
+    def details(self, _model: TabularModel) -> dict:
+        return {"average_recall_mae": round(self.average, 4)}
+
+
+TESTS = {"dikw": DikwTest, "kt": KtTest, "grade": GradeTest, "review": ReviewTest}
 
 
 def promote(client, name: str, embedder=None) -> int:
@@ -175,8 +242,9 @@ def promote(client, name: str, embedder=None) -> int:
         "p95_ms": round(p95_ms(model, test.x), 2),
     }
     gates = params()["gates"]
+    best = (min if test.lower_is_better else max)(test.baselines.values())
     problems = check_gates(
-        score, max(test.baselines.values()), champion, report["p95_ms"], gates, test.label
+        score, best, champion, report["p95_ms"], gates, test.label, test.lower_is_better
     )
     report["passed"] = not problems
     print(json.dumps(report, indent=1))
@@ -213,9 +281,13 @@ def log_reference(name: str, bundle: Path, embedder=None) -> None:
     import mlflow
 
     model = TabularModel.load(name, "0", bundle)
-    if name == "kt":
-        x, _ = kt.load_split("train")
-        x = x[_reference_rows(len(x))]
+    if name != "dikw":
+        x = {
+            "kt": lambda: kt.load_split("train")[0],
+            "grade": lambda: grade.load_split("train")["x"],
+            "review": lambda: review.load_split("train")["x"],
+        }[name]()
+        x = x[_reference_rows(len(x))].astype(np.float32)
     else:
         df = read_rows(DATASET)
         texts = df.loc[df["split"] == "train", "text"].to_numpy()
@@ -240,10 +312,7 @@ def register(client, name: str, embedder=None) -> str:
     """Log the last trained bundle as a run and point @challenger at it."""
     import mlflow
 
-    metrics_file, dataset, bundle = {
-        "dikw": (METRICS, DATASET, BUNDLE),
-        "kt": (KT_METRICS, KT_DATASET, KT_BUNDLE),
-    }[name]
+    metrics_file, dataset, bundle = FILES[name]
     metrics = json.loads(metrics_file.read_text(encoding="utf-8"))
     onnx_sha = hashlib.sha256((bundle / "model.onnx").read_bytes()).hexdigest()
     if onnx_sha != metrics["onnx_sha256"]:
@@ -255,7 +324,11 @@ def register(client, name: str, embedder=None) -> str:
         if "best_c" in metrics:
             mlflow.log_param("c", metrics["best_c"])
         mlflow.log_metrics(
-            {k: v for k, v in metrics.items() if k.endswith(("_macro_f1", "_auc", "_log_loss"))}
+            {
+                k: v
+                for k, v in metrics.items()
+                if k.endswith(("_macro_f1", "_auc", "_log_loss", "_qwk", "_mae"))
+            }
         )
         dirty = _git("status", "--porcelain", ".")
         mlflow.set_tags(

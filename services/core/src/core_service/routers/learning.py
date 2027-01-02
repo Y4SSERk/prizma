@@ -34,9 +34,12 @@ from core_service.schemas import (
     CourseProgress,
     LevelResult,
     LevelState,
+    OpenAnswerIn,
+    OpenAnswerOut,
     OutcomeOut,
     ReviewOut,
 )
+from prizma_common.grading import missing_words
 from prizma_common.kt import skill_prior
 
 router = APIRouter(tags=["learning"])
@@ -163,7 +166,7 @@ async def _save_mastery(
         row.quiz_id, row.concept = quiz.id, r.concept[:200]
         row.p, row.model_version = r.estimate.p, r.estimate.model_version
         row.prediction_id = r.estimate.prediction_id
-        row.box, row.due_at = next_review(row.box, row.due_at, r.passed, now)
+        row.box, row.due_at = next_review(row.box, row.due_at, r.passed, now, r.half_life)
     await session.flush()
 
 
@@ -293,6 +296,44 @@ async def submit_attempt(
         ),
         unlocked_level=done.unlocked,
         model_version=done.concepts[0].estimate.model_version,
+    )
+
+
+@router.post("/open-answers", response_model=OpenAnswerOut)
+async def grade_open_answer(
+    body: OpenAnswerIn, user: CurrentUser, session: SessionDep, clients: ClientsDep
+) -> OpenAnswerOut:
+    """Practice in the learner's own words (F16). An estimate: it changes neither mastery nor
+    marks, and nothing is stored. Only for a question already answered right, because the reply
+    holds the answer."""
+    quiz = await _fetch_quiz(body.quiz_id, user, clients, session)
+    question = next((q for q in quiz.questions if q.id == body.question_id), None)
+    if question is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Question not found")
+    solved = await session.scalar(
+        select(Attempt.seq)
+        .where(
+            Attempt.user_id == user.id,
+            Attempt.quiz_id == quiz.id,
+            Attempt.question_id == question.id,
+            Attempt.correct,
+        )
+        .limit(1)
+    )
+    if solved is None:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "Choose the right answer first")
+    await session.rollback()  # no connection is held while the model works
+    try:
+        grade = await clients.grade(body.answer, [f"{question.answer} {question.explanation}"])
+    except ServiceUnavailable:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE, "Answers cannot be read right now, try again later"
+        ) from None
+    return OpenAnswerOut(
+        grade=grade,
+        reference=question.explanation,
+        missing=missing_words(body.answer, question.explanation),
+        page=question.page,
     )
 
 

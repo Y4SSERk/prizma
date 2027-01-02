@@ -23,6 +23,16 @@ KT_DATASET = BUILD / "kt.npz"
 KT_BUNDLE = BUILD / "kt_bundle"
 KT_METRICS = ROOT / "metrics_kt.json"
 
+GRADE_RAW = ROOT / "data" / "asap_sas.xlsx"  # fetched, never in Git
+GRADE_DATASET = BUILD / "grade.npz"
+GRADE_BUNDLE = BUILD / "grade_bundle"
+GRADE_METRICS = ROOT / "metrics_grade.json"
+
+REVIEW_RAW = ROOT / "data" / "duolingo_traces.csv.gz"  # downloaded by hand, then thinned
+REVIEW_DATASET = BUILD / "review.npz"
+REVIEW_BUNDLE = BUILD / "review_bundle"
+REVIEW_METRICS = ROOT / "metrics_review.json"
+
 
 def params() -> dict:
     return yaml.safe_load((ROOT / "params.yaml").read_text(encoding="utf-8"))

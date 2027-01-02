@@ -184,6 +184,7 @@ class Worker:
                 job.payload.get("sections"),
                 job.payload.get("reading"),
                 job.payload.get("intelligences"),
+                job.payload.get("concepts", ()),
             )
         if job.kind == QUIZ_KIND:
             level = job.payload.get("level")

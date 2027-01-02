@@ -40,6 +40,7 @@ class QuizQuestion:
     concept_id: uuid.UUID
     concept: str
     correct: int
+    answer: str  # the right option
     explanation: str
     page: int
 
@@ -105,6 +106,7 @@ class ServiceClients:
                         concept_id=uuid.UUID(q["concept_id"]),
                         concept=q["concept"],
                         correct=q["correct"],
+                        answer=q.get("answer", ""),  # an older content-service does not send it
                         explanation=q["explanation"],
                         page=q["page"],
                     )
@@ -201,6 +203,36 @@ class ServiceClients:
         except httpx.HTTPError as exc:
             log.warning("content-service erase failed", extra={"error": repr(exc)[:200]})
             raise ServiceUnavailable("content-service") from exc
+
+    async def half_lives(self, records: Sequence[tuple[int, int]]) -> list[float]:
+        """Days in which each concept is half forgotten, from (right, wrong) answers on it."""
+        try:
+            resp = await self.client.post(
+                f"{self.inference_url}/predict/review",
+                json={"items": [{"right": r, "wrong": w} for r, w in records]},
+                headers=self.headers,
+            )
+            if resp.status_code == httpx.codes.NOT_FOUND:  # no model promoted: nothing is wrong
+                raise ServiceUnavailable("review model")
+            resp.raise_for_status()
+            return [float(p["half_life_days"]) for p in resp.json()["predictions"]]
+        except (httpx.HTTPError, KeyError, ValueError, TypeError) as exc:
+            log.warning("inference-service call failed", extra={"error": repr(exc)[:200]})
+            raise ServiceUnavailable("inference-service") from exc
+
+    async def grade(self, answer: str, references: Sequence[str]) -> str:
+        """ "wrong", "partial" or "right"."""
+        try:
+            resp = await self.client.post(
+                f"{self.inference_url}/predict/grade",
+                json={"items": [{"answer": answer, "references": list(references)}]},
+                headers=self.headers,
+            )
+            resp.raise_for_status()
+            return str(resp.json()["predictions"][0]["grade"])
+        except (httpx.HTTPError, KeyError, IndexError, ValueError, TypeError) as exc:
+            log.warning("inference-service call failed", extra={"error": repr(exc)[:200]})
+            raise ServiceUnavailable("inference-service") from exc
 
     async def mastery(self, features: Sequence[Sequence[float]]) -> list[MasteryEstimate]:
         try:

@@ -17,14 +17,15 @@ with DAG(
     start_date=datetime(2027, 1, 1),
     catchup=False,
     max_active_runs=1,
-    params={"model": Param("kt", enum=["dikw", "kt"])},
+    params={"model": Param("kt", enum=["dikw", "kt", "grade", "review"])},
     tags=["prizma"],
 ) as dag:
     # The model name comes from the enum above, never free text in a shell command.
     train = BashOperator(
         task_id="train",
         bash_command=(
-            'if [ "$MODEL" = kt ]; then set -- prizma_ml.kt train; else set -- prizma_ml.train; fi;'
+            'if [ "$MODEL" = dikw ]; then set -- prizma_ml.train;'
+            ' else set -- "prizma_ml.$MODEL" train; fi;'
             f' exec {PYTHON} -m "$@"'
         ),
         env={"MODEL": "{{ params.model }}"},

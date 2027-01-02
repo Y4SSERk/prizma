@@ -227,6 +227,21 @@ class AttemptIn(BaseModel):
     answers: list[AnswerIn] = Field(min_length=1, max_length=40)
 
 
+class OpenAnswerIn(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+    quiz_id: uuid.UUID
+    question_id: uuid.UUID
+    answer: PlainStr = Field(min_length=1, max_length=1500)
+
+
+class OpenAnswerOut(BaseModel):
+    grade: Literal["wrong", "partial", "right"]
+    reference: str
+    missing: list[str]  # words of the reference the answer does without
+    page: int
+
+
 class AnswerOut(BaseModel):
     question_id: uuid.UUID
     correct: bool

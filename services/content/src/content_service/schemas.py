@@ -214,10 +214,14 @@ class ExamQuestions(BaseModel):
     questions: list[ExamQuestion]
 
 
+class QuizQuestionKey(QuestionKey):
+    answer: str  # the right option, for answers in the learner's own words
+
+
 class QuizKey(BaseModel):
     id: uuid.UUID
     course_id: uuid.UUID
     owner_id: uuid.UUID
     class_id: uuid.UUID | None
     level: str
-    questions: list[QuestionKey]
+    questions: list[QuizQuestionKey]

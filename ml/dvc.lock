@@ -149,3 +149,64 @@ stages:
       hash: md5
       md5: 164c26fd22a17a101c72dfd742c100a8
       size: 353
+  grade_dataset:
+    cmd: python -m prizma_ml.grade dataset
+    deps:
+    - path: ../libs/prizma-common/src/prizma_common/grading.py
+      hash: md5
+      md5: 9f738afa5e9a44a3de7d7f46792b7799
+      size: 3968
+    - path: data/asap_sas.xlsx
+      hash: md5
+      md5: 933b95c6650055fa212ab92d734e9051
+      size: 1531196
+    - path: src/prizma_ml/grade.py
+      hash: md5
+      md5: 937dd825088655d1f1a410c72257c07c
+      size: 11852
+    params:
+      params.yaml:
+        grade:
+          per_question: 600
+          c_grid:
+          - 0.01
+          - 0.1
+          - 1.0
+          - 10.0
+        seed: 42
+    outs:
+    - path: build/grade.npz
+      hash: md5
+      md5: 2a7d49be23210bf4a21e1470eaf2073b
+      size: 111564
+  grade_train:
+    cmd: python -m prizma_ml.grade train
+    deps:
+    - path: build/grade.npz
+      hash: md5
+      md5: 2a7d49be23210bf4a21e1470eaf2073b
+      size: 111564
+    - path: src/prizma_ml/grade.py
+      hash: md5
+      md5: 937dd825088655d1f1a410c72257c07c
+      size: 11852
+    params:
+      params.yaml:
+        grade:
+          per_question: 600
+          c_grid:
+          - 0.01
+          - 0.1
+          - 1.0
+          - 10.0
+        seed: 42
+    outs:
+    - path: build/grade_bundle
+      hash: md5
+      md5: 00353e3ceab29d9e801d91653e256cac.dir
+      size: 1224
+      nfiles: 2
+    - path: metrics_grade.json
+      hash: md5
+      md5: e297a6207ca8b6b1052cea5edb2d4130
+      size: 641

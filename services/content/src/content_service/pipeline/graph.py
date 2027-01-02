@@ -144,6 +144,8 @@ def make_refine(llm: LLMClient | None, cache: Cache | None = None):
                         parse=keep_raw,
                         max_tokens=max_tokens,
                         only=only,
+                        # The first lesson is written meanwhile: the larger model's minute is its.
+                        prefer="secondary",
                     )
                 except LLMUnavailable as exc:
                     log.warning(

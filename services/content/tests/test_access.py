@@ -212,12 +212,13 @@ async def test_deleting_a_course_keeps_what_others_still_use(api, two_owners, se
         assert await _count(session, AdaptedOutput, AdaptedOutput.text_hash == "a" * 64) == left
 
 
-async def test_erase_owner_needs_the_right_service_key(api, app, core, two_owners, session):
+async def test_erase_owner_needs_the_right_service_key(api, core, two_owners, session):
     (a, _), (b, _) = two_owners
     path = f"/internal/owners/{a}"
     core.keys = {"good": ["owners:delete"], "reader": ["quiz:read"]}
+    core.down = True  # the keys cannot be checked: closed, even to a good one
     assert (await api.client.delete(path, headers={"X-API-Key": "good"})).status_code == 503
-    await app.state.keys.refresh()
+    core.down = False
     assert (await api.client.delete(path)).status_code == 401
     assert (await api.client.delete(path, headers={"X-API-Key": "bad"})).status_code == 401
     assert (await api.client.delete(path, headers={"X-API-Key": "reader"})).status_code == 403

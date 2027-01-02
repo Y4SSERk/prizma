@@ -62,6 +62,118 @@
    "source_url": "https://ocw.mit.edu/courses/24-01-classics-of-western-philosophy-spring-2016/130ede2759b0cb65f068a0377362732f_MIT24_01S16_SES1.pdf",
    "license": "CC BY-NC-SA 4.0 (MIT OpenCourseWare)",
    "sha256": "2bf9cf9e5370ea7e307b9660a501e0ab39e903185a3f14f0473cd863fcd6bb9f"
+  },
+  {
+   "id": "nist-ai-rmf",
+   "title": "NIST AI Risk Management Framework 1.0",
+   "source_url": "https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.100-1.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "7576edb531d9848825814ee88e28b1795d3a84b435b4b797d3670eafdc4a89f1"
+  },
+  {
+   "id": "nist-risk-assessment",
+   "title": "NIST SP 800-30 r1: Guide for Conducting Risk Assessments",
+   "source_url": "https://nvlpubs.nist.gov/nistpubs/Legacy/SP/nistspecialpublication800-30r1.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "f214087f0bdb35932a28c16eb93932a33c67a6edfb5e6f1638866bd201c98e04"
+  },
+  {
+   "id": "faa-risk-management",
+   "title": "FAA Risk Management Handbook",
+   "source_url": "https://www.faa.gov/sites/faa.gov/files/2022-06/risk_management_handbook_2A.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "519443a598eedd34c1824ad2ea482f393af0b80e52649e33c0e24a351e4c78bf"
+  },
+  {
+   "id": "cdc-epidemiology",
+   "title": "CDC Principles of Epidemiology in Public Health Practice",
+   "source_url": "https://stacks.cdc.gov/view/cdc/6914/cdc_6914_DS1.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "79934fb6fc610446d60aa03ad477f899f5c6c6ebab5875d1b01b2901a43ef0bd"
+  },
+  {
+   "id": "nist-incident-handling",
+   "title": "NIST SP 800-61 r2: Computer Security Incident Handling Guide",
+   "source_url": "https://nvlpubs.nist.gov/nistpubs/SpecialPublications/NIST.SP.800-61r2.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "b1c5ead0632dcfb979c59d8c462b094ad2465ddaf62d5c246289d6d9b4419df1"
+  },
+  {
+   "id": "fed-monetary-policy",
+   "title": "The Fed Explained: Conducting Monetary Policy",
+   "source_url": "https://www.federalreserve.gov/aboutthefed/files/pf_3.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "bd07b8d5b520c873772c4b506a6163656b9ed47c15c9174460f7684b1eb61df5"
+  },
+  {
+   "id": "usda-dietary-guidelines",
+   "title": "Dietary Guidelines for Americans 2020-2025",
+   "source_url": "https://www.dietaryguidelines.gov/sites/default/files/2020-12/Dietary_Guidelines_for_Americans_2020-2025.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "ceea04ce1a7c13a95a170f3548ed3926ad6dd49599bd730fb58bc9c02711d16e"
+  },
+  {
+   "id": "nist-ai-genai",
+   "title": "NIST AI 600-1: Generative AI Profile",
+   "source_url": "https://nvlpubs.nist.gov/nistpubs/ai/NIST.AI.600-1.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "6e73620ab6b64e90ef2c04bf0e0d6246185a2f4b1b13cab0df494496cff89b6a"
+  },
+  {
+   "id": "usgs-earthquake-science",
+   "title": "Earthquake Science Explained: ten short articles (USGS GIP 21)",
+   "source_url": "https://pubs.usgs.gov/gip/2006/21/gip-21.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "67ed22899e7e1048b016711d115e106200b8461d928ee2a629a8358ffd1f4849"
+  },
+  {
+   "id": "usgs-earthquakes-tectonics",
+   "title": "Earthquakes, Faults, and Tectonics (USGS Circular 1198)",
+   "source_url": "https://pubs.usgs.gov/circ/c1198/chapters/037-046_Earthquakes.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "ddcbea821d5035af6730b1dddf5e10f0c855b658a8461ef1824fe516f782a1aa"
+  },
+  {
+   "id": "usgs-volcanism",
+   "title": "Volcanism in a Plate Tectonics Perspective, Living with a Volcano in Your Backyard (USGS GIP 19)",
+   "source_url": "https://pubs.usgs.gov/gip/19/downloads/Appendixes/I_Volcanism%20in%20a%20Plate%20Tectonics%20Perspective.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "125c1ca56221f6319fcb1d3c8b648f0f9f2c488dc8886ffbc159bc19794cb646"
+  },
+  {
+   "id": "uscis-civics",
+   "title": "Civics questions and answers for the naturalization test (USCIS)",
+   "source_url": "https://www.uscis.gov/sites/default/files/document/questions-and-answers/100q.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "a19050dcb6f64f97596c75089459de3a5ff8a84606924b26f149669ac7c4a379"
+  },
+  {
+   "id": "fed-structure",
+   "title": "The Three Key System Entities, The Fed Explained (Federal Reserve)",
+   "source_url": "https://www.federalreserve.gov/aboutthefed/files/pf_2.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "469e789d03f6e50518c79dde55845059c3da675ef9fb3d99a6051852de24b9e4"
+  },
+  {
+   "id": "us-constitution",
+   "title": "The Constitution of the United States, as amended (House Document 110-50)",
+   "source_url": "https://www.govinfo.gov/content/pkg/CDOC-110hdoc50/pdf/CDOC-110hdoc50.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "7f29c4a79e310cc7bcee5f3fd07fb1367e463bd4530fa5d854ebdd4fd4402e57"
+  },
+  {
+   "id": "nist-csf",
+   "title": "The NIST Cybersecurity Framework 2.0 (NIST CSWP 29)",
+   "source_url": "https://nvlpubs.nist.gov/nistpubs/CSWP/NIST.CSWP.29.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "3c31f46fee98cac0c4323453e5109291a213b4de7fef8c058af9bf67f717433c"
+  },
+  {
+   "id": "nci-life-after-treatment",
+   "title": "Facing Forward: Life After Cancer Treatment (National Cancer Institute)",
+   "source_url": "https://www.cancer.gov/publications/patient-education/life-after-treatment.pdf",
+   "license": "US government work (public domain)",
+   "sha256": "54582ed2732f3bb218f813979521547bdb37ade075396481fb063487547c4ca7"
   }
  ]
 }

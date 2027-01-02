@@ -9,7 +9,7 @@ import httpx
 import numpy as np
 import pytest
 from skl2onnx import to_onnx
-from sklearn.linear_model import LogisticRegression
+from sklearn.linear_model import LinearRegression, LogisticRegression
 
 from inference_service.config import InferenceSettings
 from inference_service.main import create_app
@@ -17,6 +17,7 @@ from inference_service.monitoring import MonitoringState
 from inference_service.onnx_models import EMBEDDER_VERSION, EMBEDDING_DIM
 from inference_service.prediction_log import PredictionLog
 from inference_service.registry import ModelRegistry
+from prizma_common import grading, reviews
 from prizma_common.apikeys import KeyStore
 from prizma_common.kt import FEATURES
 
@@ -60,6 +61,35 @@ def write_kt_bundle(directory: Path, **meta) -> Path:
     info = {
         "classes": ["incorrect", "correct"],
         "features": list(FEATURES),
+        "onnx_sha256": hashlib.sha256(onx).hexdigest(),
+    } | meta
+    (directory / "meta.json").write_text(json.dumps(info), encoding="utf-8")
+    return directory
+
+
+def write_grade_bundle(directory: Path, **meta) -> Path:
+    """The grade grows with the words the answer shares with the reference."""
+    x = np.zeros((60, len(grading.FEATURES)), dtype=np.float32)
+    x[:, grading.FEATURES.index("words_covered")] = np.repeat([0, 0.5, 1], 20)
+    model = LogisticRegression(C=1000).fit(x, np.repeat([0, 1, 2], 20))
+    onx = to_onnx(model, x[:1], options={id(model): {"zipmap": False}}).SerializeToString()
+    return _write(directory, onx, grading.GRADES, grading.FEATURES, meta)
+
+
+def write_review_bundle(directory: Path, **meta) -> Path:
+    """Half-life in days = 10 x right - wrong, one unnamed column."""
+    x = np.array([[1, 1], [2, 1], [1, 2]], dtype=np.float32)
+    model = LinearRegression().fit(x, x @ [10, -1])
+    onx = to_onnx(model, x[:1]).SerializeToString()
+    return _write(directory, onx, ("half_life_days",), reviews.FEATURES, meta)
+
+
+def _write(directory: Path, onx: bytes, classes, features, meta) -> Path:
+    directory.mkdir(parents=True, exist_ok=True)
+    (directory / "model.onnx").write_bytes(onx)
+    info = {
+        "classes": list(classes),
+        "features": list(features),
         "onnx_sha256": hashlib.sha256(onx).hexdigest(),
     } | meta
     (directory / "meta.json").write_text(json.dumps(info), encoding="utf-8")
@@ -150,6 +180,10 @@ async def app(core, tmp_path):
     write_kt_bundle(tmp_path / "models" / "kt" / "7")
     (tmp_path / "models" / "kt" / "current").write_text("7")
     assert app.state.registry.load_cached("kt")
+    for name, write in (("grade", write_grade_bundle), ("review", write_review_bundle)):
+        write(tmp_path / "models" / name / "1")
+        (tmp_path / "models" / name / "current").write_text("1")
+        assert app.state.registry.load_cached(name)
     app.state.monitoring = MonitoringState(tmp_path / "monitoring.json")
     yield app
     app.state.prediction_log.close()

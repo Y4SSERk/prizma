@@ -84,6 +84,12 @@ export interface Attempt {
   level: { level: Level; mastery: number; next_step: NextStep };
   unlocked_level: Level | null;
 }
+export interface OpenAnswer {
+  grade: "wrong" | "partial" | "right";
+  reference: string;
+  missing: string[]; // words of the answer the learner did without
+  page: number;
+}
 export interface LevelState {
   level: Level;
   unlocked: boolean;

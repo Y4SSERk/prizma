@@ -141,8 +141,20 @@ class Smoke:
                 if not a["correct"]:
                     tried[a["question_id"]] = (tried[a["question_id"]] + 1) % 4
             if result["level"]["next_step"] == "advance":
+                self.own_words(quiz, result["answers"], who)
                 return result["unlocked_level"], attempt, result["level"]["mastery"]
         return None, attempt, result["level"]["mastery"]
+
+    def own_words(self, quiz: dict[str, Any], answers: list[dict[str, Any]], who: str) -> None:
+        """The explanation itself, said back, is a right answer; about something else, a wrong one.
+        Without a grading model (kind has none) the service must say so instead of guessing."""
+        solved = next(a for a in answers if a["correct"])
+        body = {"quiz_id": quiz["quiz_id"], "question_id": solved["question_id"]}
+        got = []
+        for text in (solved["explanation"], "My bicycle needs a new bell."):
+            answer = self.call("POST", "/core/open-answers", who, json=body | {"answer": text})
+            got.append(answer.json()["grade"] if answer.status_code == 200 else answer.status_code)
+        self.check("own words are graded", got in (["right", "wrong"], [503, 503]), got)
 
     def refusals(self, student: str, other: str, course: str) -> None:
         expect = [

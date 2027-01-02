@@ -69,6 +69,11 @@ class Learner:
         else:
             s.streak = -1 if s.streak > 0 else max(s.streak - 1, -10)
 
+    def counts(self, skill: object) -> tuple[int, int]:
+        """Right and wrong answers on this concept so far."""
+        s = self.skills.get(skill) or _Skill()
+        return s.correct, s.n - s.correct
+
     def features(self, skill: object, prior: float = DEFAULT_PRIOR) -> list[float]:
         s = self.skills.get(skill) or _Skill()
         last5 = list(self.recent)[-5:]

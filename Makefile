@@ -10,7 +10,7 @@ MODEL ?= dikw
 
 .PHONY: help install env keys up down logs ps admin service-keys models ca smoke gate-classroom load-test web-dev web-test \
 	ml-up ml-down corpus suggest accept label kappa kt-data train register retrain promote rollback \
-	alpha monitor simulate-drift simulate-normal monitoring-up monitoring-down \
+	grade-data review-data alpha validate-mi monitor simulate-drift simulate-normal monitoring-up monitoring-down \
 	k8s-up k8s-smoke k8s-down test test-db test-db-stop lint format
 
 help:               ## List the commands
@@ -98,8 +98,15 @@ kappa:              ## Agreement between your blind labels and the LLM
 kt-data:            ## Download ASSISTments 2009 (64 MB) for knowledge tracing
 	uv run python -m prizma_ml.kt fetch
 
+grade-data:         ## Download the scored short answers (1.5 MB) for the grader
+	uv run python -m prizma_ml.grade fetch
+
+review-data:        ## Thin the Duolingo log (downloaded by hand) and train on it: make review-data FILE=learning_traces.13m.csv.gz
+	uv run python -m prizma_ml.review thin "$(FILE)"
+	uv run dvc --cd ml repro review_train
+
 train:              ## Run the DVC pipeline (validate, split, train, compare with baselines)
-	uv run dvc --cd ml repro
+	uv run dvc --cd ml repro train kt_train grade_train
 
 register:           ## Log the trained model to MLflow as @challenger: make register MODEL=kt
 	uv run python -m prizma_ml.registry register --model $(MODEL)
@@ -115,6 +122,9 @@ rollback:           ## Put the previous champion back: make rollback MODEL=dikw
 
 alpha:              ## Cronbach's alpha of the MI test, from the anonymous answers
 	$(COMPOSE) run --rm --no-deps -T core python -m core_service.cli export-mi | uv run python -m prizma_ml.alpha
+
+validate-mi:        ## Factor analysis of the MI test (200 respondents or more)
+	$(COMPOSE) run --rm --no-deps -T core python -m core_service.cli export-mi | uv run python -m prizma_ml.validate_mi
 
 # --- monitoring -----------------------------------------------------------------------------------
 

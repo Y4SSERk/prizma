@@ -1,5 +1,7 @@
 """X-API-Key checks: every way in must be closed (spec section 5)."""
 
+import asyncio
+
 import pytest
 
 from prizma_common.apikeys import KeyStore
@@ -73,3 +75,26 @@ async def test_503_until_keys_are_loaded(app, client, core):
     assert not await app.state.keys.refresh()
     resp = await client.post("/embed", json=EMBED, headers={"X-API-Key": "reader"})
     assert resp.status_code == 503
+
+
+async def test_first_call_loads_the_keys_when_core_started_later(app, client, core, monkeypatch):
+    store = app.state.keys = KeyStore(core.client(), "http://core", core.own_key)
+    core.down = True
+    assert not await store.refresh()
+    core.down = False
+    loads, refresh = [], store.refresh
+
+    async def counted() -> bool:
+        loads.append(1)
+        await asyncio.sleep(0.05)  # long enough for the other calls to arrive
+        return await refresh()
+
+    monkeypatch.setattr(store, "refresh", counted)
+    good, also_good, stranger = await asyncio.gather(
+        *(
+            client.post("/embed", json=EMBED, headers={"X-API-Key": key})
+            for key in ("reader", "reader", "pk_dev_nope")
+        )
+    )
+    assert (good.status_code, also_good.status_code, stranger.status_code) == (200, 200, 401)
+    assert len(loads) == 1

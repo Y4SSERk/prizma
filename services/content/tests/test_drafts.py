@@ -7,6 +7,7 @@ from collections import Counter
 import httpx
 import pytest
 
+from content_service import golden
 from content_service.cache import MemoryCache
 from content_service.pipeline import draft
 from content_service.pipeline.analysis import Candidate
@@ -141,6 +142,14 @@ async def test_without_a_hosted_model_the_draft_is_the_lesson():
     models = Models()
     out = await write(models, MemoryCache(), section(), client=models.client(key=""))
     assert out.drafted == 1 and out.missing == []
+
+
+async def test_the_golden_runner_scores_the_local_model_alone(pdf_factory):
+    lines = ["The water cycle", *SOURCE.replace(". ", ".|").split("|")]
+    models = Models()
+    got = await golden.score_pdf(pdf_factory([lines]), models.client(key=""), MemoryCache(), 1)
+    assert got["valid_rate"] == 1.0 and got["score"] > 0
+    assert set(models.calls) == {"ollama.test"}
 
 
 async def test_no_local_model_changes_nothing():

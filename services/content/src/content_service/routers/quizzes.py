@@ -22,7 +22,7 @@ from content_service.models import (
     QuizQuestion,
 )
 from content_service.processing import QUIZ_KIND
-from content_service.schemas import QuestionKey, QuestionOut, QuizKey, QuizOut, waits_until
+from content_service.schemas import QuestionOut, QuizKey, QuizOut, QuizQuestionKey, waits_until
 from prizma_common.apikeys import require_key
 
 router = APIRouter(tags=["quizzes"])
@@ -123,11 +123,12 @@ async def quiz_key(quiz_id: uuid.UUID, session: SessionDep) -> QuizKey:
         class_id=course.class_id,
         level=quiz.dikw_level,
         questions=[
-            QuestionKey(
+            QuizQuestionKey(
                 id=q.id,
                 concept_id=q.concept_id,
                 concept=name,
                 correct=q.correct,
+                answer=q.options[q.correct],
                 explanation=q.explanation,
                 page=q.page,
             )
