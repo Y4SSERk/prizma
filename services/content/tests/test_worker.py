@@ -71,7 +71,7 @@ async def test_upload_to_first_formats(api, sample_pdf, worker_factory, fake_llm
     assert await _drain(worker_factory(fake_llm.client())) == 3  # analysis, formats, first quiz
 
     course = (await api.client.get(f"/courses/{cid}", headers=h)).json()
-    assert course["status"] == "ready" and course["concept_source"] == "primary"
+    assert course["status"] == "ready" and course["concept_source"] == "secondary"
     concepts = (await api.client.get(f"/courses/{cid}/concepts", headers=h)).json()
     glyco = next(c for c in concepts if c["name"].lower() == "glycolysis")
     assert [p["name"].lower() for p in glyco["prerequisites"]] == ["cellular respiration"]
@@ -532,5 +532,5 @@ async def test_a_concept_list_cut_off_is_asked_again_shorter_not_locally(
     token, body = await _upload(api, sample_pdf)
     await _drain(worker_factory(fake_llm.client()))
     course = await api.client.get(f"/courses/{body['course_id']}", headers=api.bearer(token))
-    assert course.json()["concept_source"] == "primary"
+    assert course.json()["concept_source"] == "secondary"
     assert "ollama.test" not in hosts  # the local model takes minutes
