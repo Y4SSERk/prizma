@@ -161,7 +161,7 @@ async def process_course(
 async def _store_text(
     sessionmaker: async_sessionmaker[AsyncSession], course_id: uuid.UUID, state: dict[str, Any]
 ) -> tuple[int, uuid.UUID]:
-    """Passages and sections, and the jobs that write the first lessons from them."""
+    """Passages, sections and the jobs that write the first lessons. The course opens here."""
     sections = build_sections(state["chunks"])
     phrases = [c.name for c in state["candidates"][:PROMPT_CONCEPTS]]
     async with sessionmaker() as session, session.begin():
@@ -196,6 +196,9 @@ async def _store_text(
         )
         course = await session.get_one(Course, course_id)
         owner_id = course.owner_id
+        course.status, course.error = CourseStatus.READY, None
+        course.page_count, course.concept_source = len(state["pages"]), None
+        await announce(session, course_id)
         first = [s.ord for s in sections[: READ_AHEAD + 1]]
         # One job per class group, the largest first; a format two groups share is written once.
         follow_ups = [
@@ -213,7 +216,7 @@ async def _store_text(
 async def _store_concepts(
     sessionmaker: async_sessionmaker[AsyncSession], course_id: uuid.UUID, state: dict[str, Any]
 ) -> None:
-    """The course is ready: its concepts, the first quiz, and the PDF is no longer needed."""
+    """The concepts and the first quiz. The PDF is no longer needed."""
     concepts = state["concepts"]
     async with sessionmaker() as session, session.begin():
         owner_id = await session.scalar(select(Course.owner_id).where(Course.id == course_id))
@@ -245,12 +248,7 @@ async def _store_concepts(
         await session.execute(
             update(Course)
             .where(Course.id == course_id)
-            .values(
-                status=CourseStatus.READY,
-                page_count=len(state["pages"]),
-                concept_source=state["concept_source"],
-                error=None,
-            )
+            .values(concept_source=state["concept_source"])
         )
         # Everything is taken out of the PDF now: it would only fill the disk.
         await session.execute(delete(CourseFile).where(CourseFile.course_id == course_id))
@@ -489,6 +487,7 @@ async def process_quiz(
             )
         )
         concepts = await load_quiz_concepts(session, course_id)
+        source = await session.scalar(select(Course.concept_source).where(Course.id == course_id))
         seen = list(
             await session.scalars(
                 select(QuizQuestion.stem)
@@ -501,6 +500,8 @@ async def process_quiz(
     if exists is not None:
         return {"quiz_id": str(exists), "level": level, "already_there": True}
     if not concepts:
+        if source is None:
+            raise RetryLater(10, {"error": "the concepts are still being chosen"})
         raise LookupError(f"course {course_id} has no concepts to ask about")
     try:
         made = await generate_quiz(

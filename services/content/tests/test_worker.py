@@ -101,7 +101,7 @@ async def test_upload_to_first_formats(api, sample_pdf, worker_factory, fake_llm
     assert gen_job["result"]["generated"] == 6 * total and gen_job["result"]["missing"] == 0
 
 
-async def test_the_first_lesson_is_written_while_the_concepts_are_chosen(
+async def test_the_first_lesson_is_read_while_the_concepts_are_chosen(
     api, sample_pdf, worker_factory, fake_llm, session
 ):
     """The choice takes an LLM call of 3 to 8 seconds, and the lesson does not need it."""
@@ -119,16 +119,20 @@ async def test_the_first_lesson_is_written_while_the_concepts_are_chosen(
                     assert await worker.run_once("generate_formats")
                     job = await session.scalar(select(Job).where(Job.kind == "generate_formats"))
                     seen.update(job.payload, generated=job.result["generated"])
-                    course = (await api.client.get(f"/courses/{cid}", headers=h)).json()
-                    seen["status"] = course["status"]
+                    level = await api.client.get(f"/lessons/{cid}/levels/data", headers=h)
+                    seen["status"] = level.json()["status"]
+                    # A quiz asks about the concepts, so it waits for them instead of failing.
+                    r = await api.client.get(f"/courses/{cid}/quizzes/data", headers=h)
+                    assert r.status_code == 202
+                    await worker.run_once("generate_quiz")
+                    quiz = await session.scalar(select(Job).where(Job.kind == "generate_quiz"))
+                    assert quiz.status == "queued" and "still being chosen" in quiz.result["error"]
                 yield state
 
     worker.graph = SlowChoice(worker.graph)
     await worker.run_once("process_course")
-    assert seen["status"] == "processing" and seen["generated"] > 0
+    assert seen["status"] == "complete" and seen["generated"] > 0
     assert "photosynthesis" in [c.lower() for c in seen["concepts"]]  # key phrases of the text
-    level = (await api.client.get(f"/lessons/{cid}/levels/data", headers=h)).json()
-    assert level["status"] == "complete"  # readable as soon as the course is ready
 
 
 async def test_deeper_level_generated_on_demand_once(api, sample_pdf, worker_factory, fake_llm):
