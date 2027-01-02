@@ -326,8 +326,11 @@ stack. Each fix has a test.
 - **Accepted:** anyone can sign up as a teacher; signing up with a known address says so (409); many
   accounts together can use up the free AI quota, after which the local model writes (D27); an access
   token stays valid for up to 15 minutes for reading.
-- **Open:** the login limit of the specification, 5 per minute per address, also counts a class that
-  signs in from one school network. Changing it is a decision for the project owner.
+- **Login limit** (specification changed, owner's decision): it was 5 a minute per address, which
+  kept out a class that signs in from one school network. Now each account allows 5 wrong passwords a
+  minute, known or not, and an address 60 logins. The price: one address can try 60 accounts a
+  minute instead of 5, and someone who knows an address can keep its owner from signing in while
+  they go on guessing. People already signed in are not affected.
 
 ## D30 · Fifty learners at once (week 14)
 

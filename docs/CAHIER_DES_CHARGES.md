@@ -185,7 +185,7 @@ Users authenticate with short-lived RS256 JWTs that each service verifies locall
 
 **Other controls**
 
-- Passwords hashed with argon2id; login rate-limited at Caddy (5 per minute per IP), sign-up too (60 per 10 minutes per IP).
+- Passwords hashed with argon2id; 5 wrong passwords per minute per account (core); at Caddy, 60 logins per minute and 60 sign-ups per 10 minutes per IP, so that a class can share one address.
 - PDF upload: MIME + magic-byte check, 50 MB cap, parsed in the worker only. Caller and size are checked before the file is received.
 - Secrets: `.env` locally (git-ignored), Kubernetes Secrets created by Terraform in kind, GitHub Actions secrets in CI.
 - Prompt injection: PDF text goes to the LLM as delimited data; output is checked by NLI before it is shown.

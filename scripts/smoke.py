@@ -222,7 +222,8 @@ class Smoke:
             tries = [
                 self.call("POST", "/core/auth/login", json=wrong).status_code for _ in range(6)
             ]
-            self.check("sixth login in a minute refused", tries[-1] == 429, tries)
+            refused = tries == [401] * 5 + [429]
+            self.check("sixth wrong password in a minute refused", refused, tries)
 
             if full:
                 self.costs(student, made, pdf)

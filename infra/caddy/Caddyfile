@@ -42,7 +42,8 @@
 	}
 
 	handle_path /api/core/* {
-		# Login: 5 attempts per minute per client IP (spec section 5).
+		# Login: a class signs in at once from the one address of its school. Core allows 5 wrong
+		# passwords a minute for each account (spec section 5).
 		rate_limit {
 			zone login {
 				match {
@@ -50,7 +51,7 @@
 					path /auth/login
 				}
 				key {remote_host}
-				events 5
+				events 60
 				window 1m
 			}
 			# A class signs up in one lesson, from one address. Hashing a password is costly.
