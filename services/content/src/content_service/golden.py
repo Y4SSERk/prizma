@@ -30,15 +30,18 @@ import httpx
 
 from content_service.cache import MemoryCache
 from content_service.config import ContentSettings
+from content_service.pipeline import faithfulness
 from content_service.pipeline.generate import (
     PROMPTS,
     FormatGenerator,
     build_generation_graph,
     build_sections,
     format_text,
+    grounding,
     summarize,
 )
 from content_service.pipeline.graph import build_graph
+from content_service.pipeline.language import language
 from content_service.pipeline.routing import DEFAULT_PROFILE, top_intelligences
 from content_service.worker import build_llm
 
@@ -131,10 +134,21 @@ async def score_pdf(
     )
     summary = summarize(out["results"])
     requested = len(sections) * len(intelligences) * len(LEVELS)
-    keys = [generator.key(s, (i, "information")) for s in sections for i in intelligences]
-    texts = [format_text(c) for c in (await cache.get_formats(keys)).values()]
+    # What a learner would read is scored, written in this run or before a pause for the quota.
+    texts, shares, checked, flagged = [], [], 0, 0
+    for s in sections:
+        keys = {generator.key(s, (i, lv)): lv for i in intelligences for lv in LEVELS}
+        found = await cache.get_formats(list(keys))
+        source = " ".join(text for _, text in s.chunks)
+        names = [c.name for c in state["concepts"]][:20]
+        texts += [format_text(c) for key, c in found.items() if keys[key] == "information"]
+        shares += [grounding(c, source, names) for c in found.values()]
+        if nli is not None and found and language(source) == "en":
+            verdicts = await faithfulness.check(nli, list(found.values()), source)
+            checked += len(verdicts)
+            flagged += sum(not v.ok for v in verdicts)
     valid = (summary["generated"] + summary["cached"]) / requested if requested else 0.0
-    grounding = summary["grounding_mean"]
+    grounded = round(sum(shares) / len(shares), 3) if shares else None
     coverage = concept_coverage(expected, texts)
     return {
         "pages": len(state["pages"]),
@@ -142,13 +156,12 @@ async def score_pdf(
         "concept_source": state["concept_source"],
         "concepts": len(state["concepts"]),
         "valid_rate": round(valid, 3),
-        "grounding": grounding,
+        "grounding": grounded,
         "concept_coverage": coverage,
-        # Grounding is only measured on newly generated formats; a fully cached rerun keeps the
-        # baseline's value (the cached formats are the ones that were scored).
-        "score": golden_score(valid, grounding, coverage) if grounding is not None else None,
-        "nli_checked": sum(r.checked for r in out["results"]),
-        "nli_flagged": sum(r.flagged for r in out["results"]),
+        "score": golden_score(valid, grounded, coverage) if grounded is not None else None,
+        "nli_checked": checked,
+        "nli_flagged": flagged,
+        "out_of_quota": any(r.missing and r.retry_after for r in out["results"]),
         "llm_calls": summary["calls"],
         "tokens": summary["prompt_tokens"] + summary["completion_tokens"],
         "cached_tokens": summary["cached_tokens"],
@@ -197,7 +210,7 @@ async def run(
                 print(f"{pdf.id}: sha256 mismatch, refusing to score a different file")
                 return 2
             results[pdf.id] = await score_pdf(data, llm, cache, sections_limit, nli)
-            while results[pdf.id]["valid_rate"] < 1 and time.monotonic() < deadline:
+            while results[pdf.id]["out_of_quota"] and time.monotonic() < deadline:
                 print(f"{pdf.id}: the models are out of quota, waiting", flush=True)
                 await asyncio.sleep(QUOTA_PAUSE)
                 results[pdf.id] = await score_pdf(data, llm, cache, sections_limit, nli)

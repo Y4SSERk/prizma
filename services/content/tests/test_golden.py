@@ -39,6 +39,7 @@ async def test_score_pdf_and_cached_rerun(sample_pdf, fake_llm):
     assert 0 <= first["score"] <= 100
     rerun = await golden.score_pdf(sample_pdf, llm, cache, sections_limit=2)
     assert rerun["llm_calls"] == 0 and rerun["tokens"] == 0  # a rerun is a cache hit
+    assert rerun["score"] == first["score"]  # and the same lessons get the same score
 
 
 @pytest.mark.slow
@@ -74,7 +75,7 @@ async def test_waits_for_the_quota_instead_of_scoring_nothing(monkeypatch, capsy
         "a", "A", "https://x", "free", golden.hashlib.sha256(b"%PDF").hexdigest()
     )
     (tmp_path / "a.pdf").write_bytes(b"%PDF")
-    answers = [{"valid_rate": 0.0, "score": None}, {"valid_rate": 1.0, "score": 80.0}]
+    answers = [{"out_of_quota": True, "score": None}, {"out_of_quota": False, "score": 80.0}]
 
     async def score(*_):
         return answers.pop(0)
