@@ -14,9 +14,9 @@ class ContentSettings(PrizmaSettings):
     db_pool_size: int = 5
 
     # Upload limits (spec F05 / section 5).
-    max_upload_bytes: int = 20 * 1024 * 1024
+    max_upload_bytes: int = 50 * 1024 * 1024
     events_max_seconds: float = 600  # shorter than a token lives: access is checked again
-    max_pages: int = 80
+    max_pages: int = 600
 
     # Worker / job queue.
     worker_poll_seconds: float = 0.5
@@ -36,6 +36,7 @@ class ContentSettings(PrizmaSettings):
     llm_reasoning_effort: str = "low"
     llm_fallback_url: str = "http://host.docker.internal:11434/v1"
     llm_fallback_model: str = "llama3.2:3b"
+    local_drafts: bool = True  # lessons by the local model while the hosted quota is used up
     llm_fallback_timeout_seconds: float = 240.0
 
     # Format generation (week 3).

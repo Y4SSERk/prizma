@@ -31,6 +31,7 @@ export interface Format {
   source_chunks: number[];
   faithfulness: number | null;
   flagged: boolean;
+  draft: boolean; // short version by the local model, replaced when the free AI limit is back
 }
 export interface SectionRef {
   ord: number;

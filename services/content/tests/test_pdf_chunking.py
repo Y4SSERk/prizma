@@ -40,7 +40,7 @@ def test_rejects_pdf_without_text_layer(pdf_factory):
 
 
 def test_rejects_garbage_bytes():
-    with pytest.raises(PdfRejected, match="unreadable"):
+    with pytest.raises(PdfRejected, match="damaged"):
         extract_pages(b"%PDF-1.4 this is not really a pdf", max_pages=80)
 
 

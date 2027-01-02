@@ -74,7 +74,7 @@ p {
 ul,
 ol {
   margin: 0 0 1em;
-  padding-left: 1.4em;
+  padding-inline-start: 1.4em;
 }
 li {
   margin-bottom: 0.35em;
@@ -250,7 +250,7 @@ input[type="checkbox"] {
 .bar nav {
   display: flex;
   gap: 1.6rem;
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 .bar nav a {
   padding: 0.5rem 0;
@@ -582,7 +582,7 @@ input.code {
 }
 .members button,
 .reviews li > :last-child {
-  margin-left: auto;
+  margin-inline-start: auto;
 }
 
 /* MI test */
@@ -772,16 +772,25 @@ progress::-moz-progress-bar {
   gap: 2rem;
   align-items: start;
 }
+.sections {
+  position: sticky;
+  top: 1rem;
+}
 .sections ol {
+  position: relative;
   list-style: none;
-  padding: 0;
+  margin: 0;
+  padding: 0 0.5rem 0 0;
+  max-height: calc(100vh - 2rem);
+  overflow-y: auto;
+  scrollbar-width: thin;
 }
 .sections li {
   margin: 0;
 }
 .sections button {
   width: 100%;
-  text-align: left;
+  text-align: start;
   font: 400 0.9rem/1.4 var(--sans);
   color: var(--ink-2);
   background: none;
@@ -910,7 +919,7 @@ table {
 }
 th,
 td {
-  text-align: left;
+  text-align: start;
   vertical-align: top;
   padding: 0.65rem 1rem 0.65rem 0;
   border-bottom: 1px dashed var(--line-2);
@@ -950,8 +959,8 @@ div.diagram.empty {
   color: var(--band-ink);
 }
 .verse {
-  padding-left: 1rem;
-  border-left: 3px solid var(--band);
+  padding-inline-start: 1rem;
+  border-inline-start: 3px solid var(--band);
   font: italic 400 1.35rem/1.45 var(--serif);
   white-space: pre-line;
 }
@@ -976,7 +985,7 @@ dl.dialogue {
   background: var(--bg);
 }
 .turn.second {
-  margin-left: auto;
+  margin-inline-start: auto;
   background: color-mix(in srgb, var(--band) 13%, var(--surface-2));
 }
 .turn dt {
@@ -1117,12 +1126,12 @@ summary strong {
   font: 500 1.15rem/1.4 var(--serif);
 }
 details .concepts {
-  padding-left: 1.25rem;
+  padding-inline-start: 1.25rem;
 }
 
 /* Exams and the teacher's view */
 .members .end {
-  margin-left: auto;
+  margin-inline-start: auto;
   font-variant-numeric: tabular-nums;
 }
 .quiz section {
@@ -1187,8 +1196,8 @@ details .concepts {
   list-style: none;
 }
 .groups ul li {
-  padding-left: 0.8rem;
-  border-left: 4px solid var(--band);
+  padding-inline-start: 0.8rem;
+  border-inline-start: 4px solid var(--band);
 }
 .grid {
   --band: var(--line-2);
@@ -1263,11 +1272,15 @@ details .concepts {
   .reader > .source {
     grid-column: auto;
   }
+  .sections {
+    position: static;
+    min-width: 0;
+  }
   .sections ol {
     display: flex;
     gap: 1.25rem;
     overflow-x: auto;
-    margin: 0;
+    padding: 0;
   }
   .sections li {
     flex: 0 0 auto;
@@ -1304,7 +1317,7 @@ details .concepts {
     gap: 1.4rem;
   }
   .bar > button {
-    margin-left: auto;
+    margin-inline-start: auto;
   }
   .tabs {
     display: flex;

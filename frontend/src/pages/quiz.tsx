@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { api, ApiError } from "../api";
 import { useAction, useLoad } from "../hooks";
-import { ADVANCE_FROM, levelName, STEP_TEXT } from "../learning";
+import { ADVANCE_FROM, direction, levelName, STEP_TEXT } from "../learning";
 import type { Attempt, Level, Question, Quiz } from "../types";
 import { Failure, Link, Mastery, Problem, Waiting, Writing } from "../ui";
 
@@ -199,7 +199,7 @@ function QuestionItem({
 }) {
   return (
     <li className={answer ? (answer.correct ? "right" : "wrong") : undefined}>
-      <fieldset disabled={answer !== undefined}>
+      <fieldset disabled={answer !== undefined} dir={direction(question.stem)}>
         <legend>{question.stem}</legend>
         {question.options.map((option, n) => (
           <label key={n}>

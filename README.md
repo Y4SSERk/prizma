@@ -41,7 +41,13 @@ make gate-classroom    # a class of 30: groups, an exam, the dashboard (uses the
 The browser warns about the certificate: it comes from Caddy's own local authority. Create teachers
 on the sign-up page, and an admin with `make admin EMAIL=you@example.com`.
 
-Without an LLM key the app still runs: concepts come from text analysis and lessons wait.
+When Groq's free quota is used up, a local model takes over: install [Ollama](https://ollama.com)
+and run `ollama pull llama3.2:3b` (2 GB). It writes short lessons and a simple quiz in about two
+minutes a section on a CPU, and Groq replaces them later. Without Groq and Ollama the app still
+runs: concepts come from text analysis and lessons wait.
+
+Any PDF up to 50 MB and 600 pages works: typed or scanned, slides, columns, in any language (scans:
+printed English only). A locked or damaged file is refused with the reason.
 
 ## Models
 

@@ -37,6 +37,14 @@ class Nli(Protocol):
     async def entailment(self, pairs: Sequence[tuple[str, str]]) -> list[float]: ...
 
 
+class WordsOnly:
+    """For a course that is not in English, the language of the model: a claim is supported when
+    the section contains most of its words."""
+
+    async def entailment(self, pairs: Sequence[tuple[str, str]]) -> list[float]:
+        return [0.0] * len(pairs)
+
+
 @dataclass(slots=True)
 class Verdict:
     score: float | None = None  # share of supported claims; None when nothing is factual

@@ -11,6 +11,9 @@ import httpx
 log = logging.getLogger(__name__)
 
 
+ERASE_TIMEOUT_SECONDS = 20.0  # several large books and everything made from them
+
+
 class ServiceUnavailable(Exception):
     """The other service did not answer, or refused our key."""
 
@@ -184,7 +187,9 @@ class ServiceClients:
     async def erase_owner(self, user_id: uuid.UUID) -> None:
         try:
             resp = await self.client.delete(
-                f"{self.content_url}/internal/owners/{user_id}", headers=self.headers
+                f"{self.content_url}/internal/owners/{user_id}",
+                headers=self.headers,
+                timeout=ERASE_TIMEOUT_SECONDS,
             )
             resp.raise_for_status()
         except httpx.HTTPError as exc:

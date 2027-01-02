@@ -15,6 +15,7 @@ from langgraph.graph import END, START, StateGraph
 from content_service.cache import Cache, CachedResponse, sha256_hex
 from content_service.pipeline.analysis import Candidate, extract_candidates
 from content_service.pipeline.chunking import ChunkData, lesson_chunks, to_blocks
+from content_service.pipeline.draft import pick_concepts
 from content_service.pipeline.llm import LLMClient, LLMUnavailable
 from content_service.pipeline.pdf import Page, extract_pages
 from content_service.pipeline.refine import (
@@ -82,8 +83,8 @@ def make_refine(llm: LLMClient | None, cache: Cache | None = None):
 
             # Hosted models: names, grounded definitions and prerequisites. If that fails (an answer
             # cut off, for instance), ids and prerequisites only, ~10x less output: names and
-            # definitions then come from the document's own sentences. The local model is last,
-            # because it needs minutes even for the short version.
+            # definitions then come from the document's own sentences. The local model
+            # needs minutes for that, so it only chooses from the names, at the end.
             attempts = [
                 (
                     {"primary", "secondary"},
@@ -98,13 +99,6 @@ def make_refine(llm: LLMClient | None, cache: Cache | None = None):
                     "course_concepts_compact",
                     COMPACT_SCHEMA,
                     1536,
-                ),
-                (
-                    {"fallback"},
-                    system_prompt(MAX_CONCEPTS_COMPACT, compact=True),
-                    "course_concepts_compact",
-                    COMPACT_SCHEMA,
-                    1024,
                 ),
             ]
             keys = [sha256_hex(PROMPT_VERSION, a[2], a[1], digest) for a in attempts]
@@ -168,6 +162,13 @@ def make_refine(llm: LLMClient | None, cache: Cache | None = None):
                         "timings": _timed(state, "refine", start),
                     }
                 log.warning("LLM selected no valid concept", extra={"endpoints": sorted(only)})
+            if picked := await pick_concepts(llm, cands, headings):
+                return {
+                    "concepts": degraded_concepts(picked),
+                    "concept_source": "fallback",
+                    "llm": None,
+                    "timings": _timed(state, "refine", start),
+                }
         return {
             "concepts": degraded_concepts(cands),
             "concept_source": "degraded",

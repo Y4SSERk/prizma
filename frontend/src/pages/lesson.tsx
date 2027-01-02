@@ -1,10 +1,10 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import { Blocks } from "../blocks";
 import { go, useAction, useLoad } from "../hooks";
-import { intelligence, levelList, levelName, LEVELS, missingBefore, pages } from "../learning";
+import { direction, intelligence, levelList, levelName, LEVELS, missingBefore, pages } from "../learning";
 import type { Chunk, Course, Format, Level, LevelLesson, Progress, User } from "../types";
-import { Failure, Link, Mastery, Problem, Waiting, Writing } from "../ui";
+import { DraftNote, Failure, Link, Mastery, Problem, Waiting, Writing } from "../ui";
 
 function LevelSteps({
   courseId,
@@ -62,12 +62,52 @@ function Source({ chunks, format }: { chunks: Chunk[] | undefined; format: Forma
         )
       )}
       {used.map((c) => (
-        <blockquote key={c.ord}>
+        <blockquote key={c.ord} dir={direction(c.text)}>
           <cite>{pages(c.page_start, c.page_end)}</cite>
           {c.text}
         </blockquote>
       ))}
     </aside>
+  );
+}
+
+/** A long book has over a hundred parts: the list scrolls by itself and follows the reader. */
+function Sections({
+  sections,
+  current,
+  open,
+}: {
+  sections: LevelLesson["sections"];
+  current: number;
+  open: (ord: number) => void;
+}) {
+  const list = useRef<HTMLOListElement>(null);
+  useEffect(() => {
+    const item = list.current?.querySelector<HTMLElement>("[aria-current]")?.parentElement;
+    if (!item || !list.current) return;
+    const { clientHeight, clientWidth } = list.current;
+    // Not scrollIntoView, which would move the whole page too.
+    list.current.scrollTo({
+      top: item.offsetTop - clientHeight / 2,
+      left: item.offsetLeft - clientWidth / 4,
+    });
+  }, [current]);
+  return (
+    <nav className="sections" aria-label="Sections">
+      <ol ref={list}>
+        {sections.map((s) => (
+          <li key={s.ord}>
+            <button
+              type="button"
+              aria-current={s.ord === current ? "true" : undefined}
+              onClick={() => open(s.ord)}
+            >
+              {s.heading ?? pages(s.page_start, s.page_end)}
+            </button>
+          </li>
+        ))}
+      </ol>
+    </nav>
   );
 }
 
@@ -130,10 +170,12 @@ export function LessonPage({
         <Problem>
           This PDF could not be turned into a lesson: {c.error ?? "unknown reason"}.
         </Problem>
-        <p>
-          Scanned pages are read too, if they are straight, sharp and in print. Try a better scan,
-          or the original file.
-        </p>
+        {c.error?.includes("no readable text") && (
+          <p>
+            Scanned pages are read too, if they are straight, sharp and in print. Try a better scan,
+            or the original file.
+          </p>
+        )}
         <div className="row">
           <Link to="/" className="button">
             Upload another PDF
@@ -211,21 +253,7 @@ export function LessonPage({
         </Waiting>
       ) : (
         <div className="reader">
-          <nav className="sections" aria-label="Sections">
-            <ol>
-              {sections.map((s) => (
-                <li key={s.ord}>
-                  <button
-                    type="button"
-                    aria-current={s === section ? "true" : undefined}
-                    onClick={() => open(s.ord)}
-                  >
-                    {s.heading ?? pages(s.page_start, s.page_end)}
-                  </button>
-                </li>
-              ))}
-            </ol>
-          </nav>
+          <Sections sections={sections} current={section.ord} open={open} />
           {!format ? (
             <article>
               <Writing until={data?.waits_until}>
@@ -252,7 +280,8 @@ export function LessonPage({
               </div>
               <div className="page" key={`${section.ord} ${format.intelligence} ${level}`}>
                 <p className="eyebrow">{intelligence(format.intelligence).gardner}</p>
-                <h2>{format.title}</h2>
+                <h2 dir={direction(format.title)}>{format.title}</h2>
+                {format.draft && <DraftNote />}
                 <Blocks blocks={format.blocks} />
               </div>
               <div className="row ends">

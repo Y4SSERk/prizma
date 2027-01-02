@@ -4,7 +4,7 @@ import json
 import httpx
 import pytest
 
-from content_service.pipeline.llm import LLMClient, LLMEndpoint, LLMUnavailable
+from content_service.pipeline.llm import LLMClient, LLMEndpoint, LLMUnavailable, Turns
 
 SCHEMA = {"type": "object", "properties": {"ok": {"type": "boolean"}}, "required": ["ok"]}
 
@@ -426,3 +426,26 @@ async def _ask_as(llm, user):
     return await llm.structured(
         system="sys", user=user, schema_name="t", schema=SCHEMA, parse=lambda raw: raw, max_wait=90
     )
+
+
+async def test_the_local_model_serves_the_reader_first():
+    async def no_wait(_: float) -> None:
+        await asyncio.sleep(0)
+
+    turns, order = Turns(no_wait), []
+
+    async def call(name: str, rank: int) -> None:
+        async with turns.turn(rank):
+            order.append(name)
+            await asyncio.sleep(0.01)
+
+    tasks = [asyncio.create_task(call("running", 0))]
+    await asyncio.sleep(0)
+    for name, rank in (("later page", 2), ("quiz", 1), ("erased", 0), ("page being read", 0)):
+        tasks.append(asyncio.create_task(call(name, rank)))
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+    tasks[3].cancel()
+    await asyncio.gather(*tasks, return_exceptions=True)
+    assert order == ["running", "page being read", "quiz", "later page"]
+    assert not turns.busy and not turns.queue

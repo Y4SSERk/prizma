@@ -21,6 +21,7 @@ x-content-env: &content-env
   GENERATION_CONCURRENCY: ${GENERATION_CONCURRENCY:-2}
   LLM_FALLBACK_URL: ${LLM_FALLBACK_URL:-http://host.docker.internal:11434/v1}
   LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-llama3.2:3b}
+  LOCAL_DRAFTS: ${LOCAL_DRAFTS:-true}
 
 x-common-env: &common-env
   ENV: ${ENV:-dev}
@@ -86,7 +87,7 @@ services:
     depends_on:
       postgres:
         condition: service_healthy
-    mem_limit: 192m
+    mem_limit: 384m  # a 50 MB upload is in memory twice for a moment
 
   # Same image as content: runs lesson jobs from the Postgres queue (SKIP LOCKED).
   content-worker:

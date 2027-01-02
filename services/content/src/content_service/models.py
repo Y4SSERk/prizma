@@ -242,6 +242,8 @@ class AdaptedOutput(Base):
     faithfulness: Mapped[float | None] = mapped_column(Float, nullable=True)
     # Still under the threshold after one regeneration: shown with a warning.
     flagged: Mapped[bool] = mapped_column(Boolean, server_default=false(), default=False)
+    # By the local model, without hosted quota: readable, and replaced when there is some again.
+    draft: Mapped[bool] = mapped_column(Boolean, server_default=false(), default=False)
     created_at: Mapped[datetime] = _ts(server_default=func.now())
 
 

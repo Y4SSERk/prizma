@@ -65,7 +65,7 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
 ## D7 · Formats: hosted models only, then wait (week 3)
 
 - Format generation uses `openai/gpt-oss-120b`, then `openai/gpt-oss-20b` (Groq counts quota per
-  model). Local Ollama is not used for formats: at about 5 tokens/s a section would take minutes.
+  model). Local Ollama writes short drafts only (D27).
 - When both hosted models are out of quota, the job is deferred to the provider's reset time
   without spending an attempt; formats already made stay cached, so the retry resumes.
 - `gpt-oss-120b` intermittently fails Groq's strict JSON-schema validation on the format schema
@@ -263,6 +263,42 @@ deliberately differs from it, why, and what it affects. Each entry was approved 
   the lesson.
 - Nothing is written before someone asks: most learners pass most concepts.
 
+## D27 · A local backup when the hosted quota is used up
+
+- **When.** Both hosted models are out for 90 s or more, or unreachable. A shorter wait is better
+  than a draft. Without any hosted key, the local model writes the lessons for good.
+- **Which model.** The two installed on the demo laptop were compared on the same sections.
+  `llama3.2:3b` took 115 to 128 s with accurate facts. `qwen3.5:0.8b` took 72 s but stated false
+  facts that the NLI check let through. The slower one stays.
+- **What it writes.** One small study card per section: a few facts, terms and questions. Code lays
+  the same card out in all nine formats, so a section costs one call, not three. Claims the NLI
+  model rejects are dropped. Each page says it is a short version; the next time it is opened with
+  quota left, the hosted model replaces it.
+- **Quiz.** Data and Information only: name to meaning and back, with wrong options taken from the
+  course's other concepts. A meaning must be supported by a passage that names the concept. Never
+  for an exam, which has to be the same quality for everyone.
+- **Order.** The model uses the whole CPU, so one call runs at a time: the page being read first,
+  then the quiz, then the other sections.
+- **Measured** with every hosted call refused, 11-page PDF: first page after 58 to 138 s, quiz of 10
+  questions after 158 s. Turn it off with `LOCAL_DRAFTS=false`.
+
+## D28 · Any PDF
+
+- **Limits** went from 20 MB and 80 pages to 50 MB and 600 pages (the specification is updated). A
+  512-page book is ready in 4 to 6 s, a 31 MB one in 3 to 7 s. Peak memory: 219 MB for the API,
+  304 MB for the worker.
+- **Repaired while reading:** slides, columns, rotated pages, mixed typed and scanned pages, broken
+  text layers (read by OCR instead), Arabic stored backwards, unusable characters, one bad page in a
+  good file. 24 awkward files were made to check this.
+- **Refused with a reason the learner can act on:** locked with a password, damaged, no readable
+  text, too big, too many pages.
+- **Languages.** Lessons and quizzes are written in the language of the PDF. The stop words and
+  definition patterns cover eight languages; the NLI and DIKW models are English, so other languages
+  skip the grounding check. Right-to-left text is laid out from the right.
+- **The file is deleted once the course is ready**: only its text is used afterwards.
+- One worker slot is kept for reading new uploads, so a PDF never waits behind long lesson jobs, and
+  erasing a course stops its running job instead of spending more tokens on it.
+
 ## Measured against the acceptance targets
 
 On the development laptop (i5-8365U, 8 GB for Docker), 2027-01-01. "Mock" is the kind cluster with
@@ -280,7 +316,7 @@ a mock LLM: it shows what our own code costs, not what a learner waits with a re
 | Promote and rollback live within 60 s | 22 s and 19 s. The drill set the alias by hand to an identical copy, because the gate refuses a model that is not better | Yes |
 | Drift simulation fires both alerts | Both fire in Prometheus and Grafana; usual traffic fires none | Yes |
 | CI on every PR in < 5 min, CD to kind | CI takes 70 to 90 s on GitHub. CD runs only after a merge to main: its kind smoke test passes on the laptop | **CD not run yet** |
-| `app` profile <= 1.5 GB RAM | About 0.75 GB | Yes |
+| `app` profile <= 1.5 GB RAM | About 0.75 GB; 1.1 GB right after a 31 MB and a 512-page upload | Yes |
 | <= 35K tokens per 30-page lesson | 34 pages, 8 of 10 sections, 3 levels on the first ones: about 105K, 35K of it cached prompt. The run rewrote far more formats than the rule does now; not measured since | **No** |
 | >= 95% NLI pass rate on the golden set | 22 of 24 formats (92%) on the first 2 of 9 golden PDFs; the quota ended there | **Not yet** |
 
@@ -307,9 +343,9 @@ Test coverage of the services and the shared library: 88% (gate: 70%).
   background, and a day's quota is one or two long PDFs read to the end at every level.
   `MAX_COURSES_PER_DAY` (default 5) limits uploads, not reading. The quota comes back over 24 h.
 - `gpt-oss` models sometimes break the strict JSON schema beyond repair; the other model answers.
-- A scan counts toward the 20 MB upload limit, and scans are heavy: about 30 pages.
-- OCR reads printed English. Handwriting, formulas and the text inside figures are not reliable.
-- The local Ollama fallback needs about 3.5 minutes for the concept step alone on this laptop
-  (i5-8365U, no GPU).
+- A scan counts toward the 50 MB upload limit, and scans are heavy: about 75 pages.
+- OCR reads printed English only; typed PDFs work in any language. Handwriting, formulas and the text inside figures are not reliable.
+- The local backup is slow on this laptop (i5-8365U, no GPU): about two minutes a section, and it
+  writes less than the hosted model. It covers a used-up quota; it does not replace the quota.
 - Some PDFs store "fi" and "ff" as single glyphs without a text mapping; they read as "f"
   ("simplifed"). The information is not in the file.

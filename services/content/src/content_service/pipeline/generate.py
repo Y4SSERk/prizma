@@ -27,7 +27,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from content_service.cache import Cache, FormatRow, format_key, sha256_hex
 from content_service.inference import InferenceUnavailable
-from content_service.pipeline import faithfulness
+from content_service.pipeline import draft, faithfulness
+from content_service.pipeline.language import language, write_in
 from content_service.pipeline.llm import LLMCall, LLMClient, LLMUnavailable, background
 from content_service.pipeline.refine import content_words
 from content_service.pipeline.routing import INTELLIGENCES
@@ -335,6 +336,7 @@ class SectionResult:
     thin: int = 0  # of the first drafts
     flagged: int = 0
     seconds: float = 0.0
+    drafted: int = 0  # by the local model, for now
     error: str | None = None
     retry_after: float | None = None
 
@@ -349,6 +351,7 @@ class FormatGenerator:
         concurrency: int = 2,
         max_wait: float = 65.0,
         nli: faithfulness.Nli | None = None,
+        drafts: bool = False,
     ) -> None:
         self.llm = llm
         self.cache = cache
@@ -356,6 +359,7 @@ class FormatGenerator:
         self.semaphore = asyncio.Semaphore(max(1, concurrency))
         self.max_wait = max_wait
         self.nli = nli
+        self.drafts = drafts  # let the local model write while the hosted ones cannot
 
     def key(self, section: SectionInput, pair: Pair) -> str:
         return focused_key(section, *pair, self.prompts.version)
@@ -387,6 +391,8 @@ class FormatGenerator:
                         await self._generate(*args)
                     finally:
                         background.reset(token)
+        if result.missing and self.drafts:
+            await self._draft(section, keys, result)
         result.seconds = round(time.perf_counter() - start, 2)
         return result
 
@@ -430,6 +436,64 @@ class FormatGenerator:
         for batch in batches:
             result.missing += batch
 
+    def _checker(self, source: str) -> faithfulness.Nli | None:
+        """Drafts of a small model are always checked, by their words when not in English."""
+        return self.nli if language(source) == "en" else faithfulness.WordsOnly()
+
+    async def _draft(
+        self, section: SectionInput, keys: dict[Pair, str], result: SectionResult
+    ) -> None:
+        """What the hosted models cannot write for a while, by the local one. The formats stay
+        missing, so that the job comes back for them, unless there is no hosted model at all."""
+        if self.llm is None or not self.llm.can_reach(draft.LOCAL):
+            return
+        hosted = self.llm.can_reach(HOSTED)
+        if hosted and not draft.worth_it(result.retry_after):
+            return
+        there = await self.cache.get_drafts([keys[p] for p in result.missing]) if hosted else set()
+        source = " ".join(text for _, text in section.chunks)
+        for level in dict.fromkeys(lv for _, lv in result.missing):
+            wanted = [p for p in result.missing if p[1] == level and keys[p] not in there]
+            if not wanted:
+                continue
+            try:
+                made = await draft.write_card(
+                    self.llm,
+                    self.cache,
+                    source,
+                    level,
+                    section.focus,
+                    self._checker(source),
+                    0 if section.urgent else 2,
+                )
+            except LLMUnavailable as exc:
+                log.warning("no draft", extra={"error": str(exc)[:300]})
+                return
+            rows = []
+            for pair in wanted:
+                laid = draft.lay_out(made.card, *pair)
+                cfg = self.prompts.intelligences[pair[0]]
+                fmt = _Format(
+                    intelligence=pair[0], level=level, title=laid["title"], blocks=laid["blocks"]
+                )
+                if content := clean_format(fmt, cfg["blocks"], section.chunk_ords):
+                    rows.append(
+                        FormatRow(
+                            cache_key=keys[pair],
+                            text_hash=section.text_hash,
+                            intelligence=pair[0],
+                            dikw_level=level,
+                            prompt_version=self.prompts.version,
+                            content=content,
+                            model=made.model[:64],
+                            draft=hosted,  # with no hosted model it is the final version
+                        )
+                    )
+            await self.cache.put_formats(rows)
+            result.drafted += len(rows)
+        if not hosted:
+            result.missing = []
+
     async def _verify(
         self,
         section: SectionInput,
@@ -445,7 +509,7 @@ class FormatGenerator:
         NLI service is away, only the length is judged."""
 
         async def score(batch: list[FormatRow]) -> tuple[list[FormatRow], list[str], bool]:
-            if self.nli is None:
+            if self.nli is None or language(source) != "en":  # the model knows English only
                 return batch, [], False
             try:
                 verdicts = await faithfulness.check(self.nli, [r.content for r in batch], source)
@@ -502,7 +566,7 @@ class FormatGenerator:
             f"COURSE KEY CONCEPTS: {', '.join(concepts[:20]) or 'none'}\n\n"
             f'<section_text heading="{heading}">\n{text}\n</section_text>\n\n'
             f"Produce exactly these formats (intelligence, level): {wanted}"
-        )
+        ) + write_in(language(text))
         if section.focus:
             user += (
                 f'\n\nThe learner answered questions about "{section.focus}" wrong after reading '
@@ -618,6 +682,7 @@ def summarize(results: Sequence[SectionResult]) -> dict[str, Any]:
         "generated": sum(r.generated for r in results),
         "cached": sum(r.cached for r in results),
         "missing": sum(len(r.missing) for r in results),
+        "drafted": sum(r.drafted for r in results),
         "calls": len(calls),
         "prompt_tokens": sum(c["prompt_tokens"] for c in calls),
         "cached_tokens": sum(c["cached_tokens"] for c in calls),

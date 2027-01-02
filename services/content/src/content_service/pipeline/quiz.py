@@ -11,7 +11,7 @@ import json
 import logging
 import random
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import Sequence
 from dataclasses import asdict, dataclass
 from typing import Any
@@ -20,8 +20,9 @@ from pydantic import BaseModel, ConfigDict
 
 from content_service.cache import Cache, CachedResponse, sha256_hex
 from content_service.inference import InferenceUnavailable
-from content_service.pipeline import faithfulness
+from content_service.pipeline import draft, faithfulness
 from content_service.pipeline.generate import HOSTED
+from content_service.pipeline.language import language, write_in
 from content_service.pipeline.llm import LLMClient, LLMUnavailable
 
 log = logging.getLogger(__name__)
@@ -212,7 +213,10 @@ async def generate_quiz(
     avoid: Sequence[str] = (),
 ) -> QuizResult:
     system = SYSTEM.replace("{level}", LEVEL_RULES[level])
-    user = build_prompt(concepts, avoid)
+    code = language(" ".join(c.passage for c in concepts))
+    user = build_prompt(concepts, avoid) + write_in(code)
+    if code != "en":  # the fact check knows English only
+        nli = None
     key = sha256_hex("quiz", PROMPT_VERSION, level, user)
     questions: list[Question] | None = None
     call = None
@@ -252,3 +256,58 @@ async def generate_quiz(
         except InferenceUnavailable:
             log.warning("quiz not checked against the source")
     return QuizResult(kept, model, call, len(questions) - len(kept))
+
+
+async def simple_quiz(
+    llm: LLMClient,
+    concepts: Sequence[QuizConcept],
+    others: Sequence[tuple[str, str | None]],
+    nli: faithfulness.Nli | None = None,
+) -> QuizResult:
+    """Without the hosted models: each concept's name against its meaning, both ways round.
+
+    The options are names and meanings of other concepts, so the answer key is always right. A
+    small model that writes wrong options writes some that are right too. ``others``: names and
+    definitions of more concepts of the course, for the options.
+    """
+    meanings, call = await draft.quiz_meanings(
+        llm, [(c.name, c.definition, c.passage) for c in concepts], nli
+    )
+    known = {c.name: m for c, m in zip(concepts, meanings, strict=True) if m}
+    pool = known | {n: m for n, d in others if (m := draft.meaning_of(n, d)) and n not in known}
+    names = list(dict.fromkeys([c.name for c in concepts] + [n for n, _ in others]))
+    questions = []
+    for number, concept in enumerate(concepts, 1):
+        name, meaning = concept.name, known.get(concept.name)
+        if meaning is None:
+            continue
+        pairs = (
+            (
+                f"Which idea is described here? {meaning}",
+                name,
+                [n for n in names if n not in meaning and not _same_words(n, name)],
+            ),
+            (f"What is meant by “{name}”?", meaning, [m for m in pool.values() if m != meaning]),
+        )
+        for stem, answer, wrong in pairs:
+            raw = _Raw(
+                concept=number,
+                stem=stem,
+                answer=answer,
+                distractors=random.Random(stem).sample(wrong, min(3, len(wrong))),  # noqa: S311
+                explanation=f"{name}: {meaning}",
+            )
+            if question := clean_question(raw, len(concepts)):
+                questions.append(question)
+    asked = Counter(q.concept for q in questions)
+    kept = [q for q in questions if asked[q.concept] >= MIN_PER_CONCEPT]
+    if len({q.concept for q in kept}) < 2:
+        raise LLMUnavailable("too few concepts with a meaning for a simple quiz")
+    return QuizResult(
+        kept, call.model if call else "definitions", asdict(call) if call else None, 0
+    )
+
+
+def _same_words(a: str, b: str) -> bool:
+    """ "Water cycle" is no fair wrong answer to "Cycle": both could be right."""
+    return bool(set(a.lower().split()) & set(b.lower().split()))

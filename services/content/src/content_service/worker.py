@@ -115,6 +115,7 @@ class Worker:
         self.llm = llm
         self.cache = cache or DbCache(sessionmaker)
         self.running: set[uuid.UUID] = set()
+        self.tasks: dict[uuid.UUID, asyncio.Task[None]] = {}
         self.settings = settings
         self.sessionmaker = sessionmaker
         self.graph = graph
@@ -128,10 +129,10 @@ class Worker:
         with contextlib.suppress(OSError):
             self.heartbeat.touch()
 
-    async def run_once(self) -> bool:
-        """Claim and run one job. Returns False when the queue was empty."""
+    async def run_once(self, kind: str | None = None) -> bool:
+        """Claim and run one job (of one kind). Returns False when the queue was empty."""
         async with self.sessionmaker() as session:
-            job = await jobqueue.claim(session, self.worker_id)
+            job = await jobqueue.claim(session, self.worker_id, kind)
         if job is None:
             return False
         self.running.add(job.id)
@@ -139,7 +140,7 @@ class Worker:
         course = current_course.set(_course_of(job))
         start = time.perf_counter()
         try:
-            await self.handle(job)
+            await self._run(job)
             async with self.sessionmaker() as session:  # done, failed or put off: the page says so
                 await announce(session)
                 await session.commit()
@@ -149,6 +150,21 @@ class Worker:
             current_course.reset(course)
             self.running.discard(job.id)
         return True
+
+    async def _run(self, job: Job) -> None:
+        """``keep_alive`` cancels the task when the job's course is erased: nobody will read what
+        it writes, and it would go on using the free quota."""
+        task = self.tasks[job.id] = asyncio.create_task(self.handle(job))
+        try:
+            await task
+        except asyncio.CancelledError:
+            current = asyncio.current_task()
+            if current is not None and current.cancelling():  # the worker itself stops
+                task.cancel()
+                raise
+            await self._erased(job)
+        finally:
+            del self.tasks[job.id]
 
     async def _execute(self, job: Job, course_id: uuid.UUID) -> dict:
         if job.kind == JOB_KIND:
@@ -182,6 +198,7 @@ class Worker:
                 level,
                 self.inference,
                 uuid.UUID(exam) if exam else None,
+                drafts=self.settings.local_drafts,
             )
         if job.kind == EXPLAIN_KIND and self.generator is not None:
             return await explain_concept(
@@ -283,7 +300,10 @@ class Worker:
             try:
                 async with self.sessionmaker() as session:
                     if self.running:
-                        await jobqueue.renew(session, list(self.running))
+                        mine = dict(self.tasks)
+                        alive = await jobqueue.renew(session, list(self.running))
+                        for job_id in mine.keys() - alive:
+                            await self._stop_if_erased(session, job_id)
                     if time.monotonic() - last_stale_check > STALE_CHECK_SECONDS:
                         last_stale_check = time.monotonic()
                         lease = self.settings.job_lease_seconds
@@ -293,10 +313,16 @@ class Worker:
                 log.exception("keep-alive error")
             await self._sleep(BEAT_SECONDS)
 
-    async def _loop(self) -> None:
+    async def _stop_if_erased(self, session: AsyncSession, job_id: uuid.UUID) -> None:
+        """A job that just ended is not "running" any more either, but it is still there."""
+        gone = await session.scalar(select(Job.id).where(Job.id == job_id)) is None
+        if gone and (task := self.tasks.get(job_id)) is not None:
+            task.cancel()
+
+    async def _loop(self, kind: str | None = None) -> None:
         while not self.stop.is_set():
             try:
-                busy = await self.run_once()
+                busy = await self.run_once(kind)
             except Exception:
                 log.exception("worker loop error")
                 busy = False
@@ -306,7 +332,8 @@ class Worker:
     async def run(self) -> None:
         log.info("worker started", extra={"worker_id": self.worker_id})
         loops = [self._loop() for _ in range(max(1, self.settings.worker_concurrency))]
-        await asyncio.gather(self.keep_alive(), *loops)
+        # A new PDF is read at once, even when every lesson waits for the LLM quota.
+        await asyncio.gather(self.keep_alive(), self._loop(JOB_KIND), *loops)
         log.info("worker stopped")
 
 
@@ -316,7 +343,7 @@ async def main() -> None:
     if settings.worker_metrics_port:
         start_http_server(settings.worker_metrics_port)
     # Pool: each job loop, the keep-alive task, one cache session per concurrent section.
-    pool = settings.generation_concurrency + settings.worker_concurrency + 2
+    pool = settings.generation_concurrency + settings.worker_concurrency + 3
     engine = make_engine(settings.database_url, pool_size=pool)
     async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(retries=1)) as client:
         sessionmaker = make_sessionmaker(engine)
@@ -329,6 +356,7 @@ async def main() -> None:
             concurrency=settings.generation_concurrency,
             max_wait=settings.generation_max_wait_seconds,
             nli=inference,
+            drafts=settings.local_drafts,
         )
         worker = Worker(
             settings,

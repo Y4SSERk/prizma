@@ -50,6 +50,7 @@ class FormatRow:
     model: str
     faithfulness: float | None = None
     flagged: bool = False
+    draft: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,7 +61,11 @@ class CachedResponse:
 
 
 class Cache(Protocol):
-    async def get_formats(self, keys: Sequence[str]) -> dict[str, dict[str, Any]]: ...
+    async def get_formats(self, keys: Sequence[str]) -> dict[str, dict[str, Any]]:
+        """Finished formats: a draft still has to be written."""
+        ...
+
+    async def get_drafts(self, keys: Sequence[str]) -> set[str]: ...
 
     async def put_formats(self, rows: Sequence[FormatRow]) -> None: ...
 
@@ -79,20 +84,37 @@ class DbCache:
         async with self.sessionmaker() as session:
             rows = await session.execute(
                 select(AdaptedOutput.cache_key, AdaptedOutput.content).where(
-                    AdaptedOutput.cache_key.in_(list(keys))
+                    AdaptedOutput.cache_key.in_(list(keys)), ~AdaptedOutput.draft
                 )
             )
             return {key: content for key, content in rows}
+
+    async def get_drafts(self, keys: Sequence[str]) -> set[str]:
+        async with self.sessionmaker() as session:
+            return set(
+                await session.scalars(
+                    select(AdaptedOutput.cache_key).where(
+                        AdaptedOutput.cache_key.in_(list(keys)), AdaptedOutput.draft
+                    )
+                )
+            )
 
     async def put_formats(self, rows: Sequence[FormatRow]) -> None:
         if not rows:
             return
         async with self.sessionmaker() as session:
-            # Two jobs may race on the same text: first writer wins, both results are valid.
+            # Two jobs may race on the same text: first writer wins, both results are valid. Only a
+            # draft gives way, to a finished format.
+            new = insert(AdaptedOutput).values([asdict(r) for r in rows])
             await session.execute(
-                insert(AdaptedOutput)
-                .values([asdict(r) for r in rows])
-                .on_conflict_do_nothing(index_elements=["cache_key"])
+                new.on_conflict_do_update(
+                    index_elements=["cache_key"],
+                    set_={
+                        name: new.excluded[name]
+                        for name in ("content", "model", "faithfulness", "flagged", "draft")
+                    },
+                    where=AdaptedOutput.draft & ~new.excluded.draft,
+                )
             )
             await announce(session)
             await session.commit()
@@ -121,6 +143,7 @@ class DbCache:
 class MemoryCache:
     def __init__(self) -> None:
         self.formats: dict[str, dict[str, Any]] = {}
+        self.drafts: dict[str, dict[str, Any]] = {}
         self.responses: dict[str, CachedResponse] = {}
 
     async def get_formats(self, keys: Sequence[str]) -> dict[str, dict[str, Any]]:
@@ -128,7 +151,10 @@ class MemoryCache:
 
     async def put_formats(self, rows: Sequence[FormatRow]) -> None:
         for row in rows:
-            self.formats.setdefault(row.cache_key, row.content)
+            (self.drafts if row.draft else self.formats).setdefault(row.cache_key, row.content)
+
+    async def get_drafts(self, keys: Sequence[str]) -> set[str]:
+        return {k for k in keys if k in self.drafts}
 
     async def get_response(self, key: str) -> CachedResponse | None:
         return self.responses.get(key)

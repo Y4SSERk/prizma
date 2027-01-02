@@ -83,6 +83,7 @@ class FormatOut(BaseModel):
     # Share of factual sentences the section supports; null when unchecked or not factual.
     faithfulness: float | None = None
     flagged: bool = False  # too many unsupported sentences: show a warning
+    draft: bool = False  # by the local model; a better version follows
 
 
 class SectionRef(BaseModel):

@@ -47,7 +47,7 @@ export async function errorText(response: Response): Promise<string> {
   } catch {
     // Not JSON: an error page from the proxy.
   }
-  if (response.status === 413) return "This file is too large. The limit is 20 MB.";
+  if (response.status === 413) return "This file is too large. The limit is 50 MB.";
   if (response.status === 429) return "Too many attempts. Wait a minute, then try again.";
   return "The server did not answer. Try again in a moment.";
 }
