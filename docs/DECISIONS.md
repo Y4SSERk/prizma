@@ -362,6 +362,55 @@ build was not measured at the calmer pace.
 - **Left:** while everybody arrives and ten lessons are written, pages take longer than 200 ms. A
   stack sampler found no code that blocks: the CPU is full.
 
+## D31 · Answers in the learner's own words (week 12)
+
+Under a quiz question answered right, a learner can say it in their own words. inference-service
+compares the text with the answer and returns wrong, partly right or right.
+
+- **Model:** logistic regression on six measures of closeness to a reference answer: the embedding
+  cosine, and the shares of words, word pairs and 4-letter pieces in common. Trained on 4,200
+  answers to 7 school questions, each compared with one to three full-mark answers.
+- **Result on 3 questions never seen** (1,800 answers, quadratic weighted kappa averaged over the
+  questions): **0.428**, against 0.120 for the TF-IDF baseline. Two people agree at 0.841.
+- **So it is practice only.** It is half as good as a second person. It changes neither mastery nor
+  marks, the page calls it an estimate, and it stands next to the answer itself.
+- **Length is left out.** With it, cross-validation gains 0.006 (0.365 against 0.359), and the model
+  marks a short right answer wrong.
+- **What it cannot see:** a denial. "Vapour cools into water" for a question on evaporation is
+  partly right to it, because the words are the same. The NLI model was tried for this and added
+  nothing reliable (0.248 against 0.221 on 555 answers, at 0.3 s each).
+- **Privacy:** answers are not stored. The prediction log keeps the six measures.
+- **The key does not leak:** the answer comes back only for a question already answered right.
+- **Data:** the specification's ASAP-SAS set, from Zenodo (10.5281/zenodo.7641696, CC BY 4.0). It
+  has no model answers, hence the full-mark answers as references.
+
+## D32 · When to review (week 12)
+
+The half-life model is built, and **not trained yet**: fixed Leitner intervals still run.
+
+- **Model:** how long a memory lasts grows with right answers and shrinks with wrong ones (half-life
+  regression). The next review comes when recall is expected to fall to 85%, after 1 to 60 days.
+- **Missing:** the Duolingo log (361 MB). Its site asks for a browser, so a person downloads it, then
+  `make review-data FILE=...` keeps a sample and trains. `make train` leaves this step out.
+- **Gate:** promotion wants a lower recall error than Leitner on later days. Until a model passes,
+  the service has none and core uses the fixed intervals, as it also does when inference is away.
+- **Tested so far** on made-up histories only: it finds the weights they were made with.
+- **Monitoring** covers the tagger and knowledge tracing only: nobody marks the practice answers, and
+  this model has no traffic.
+
+## D33 · Is the MI test sound? (week 14)
+
+`make validate-mi` exports the anonymous answers and checks them: Cronbach's alpha per
+intelligence, how many factors they hold (parallel analysis) and whether each statement belongs to
+its own, then a confirmatory model of nine related intelligences (CFI, RMSEA, SRMR).
+
+- **Not run on real people yet.** It needs 200 respondents and refuses fewer; with 400 it tests on
+  one half what it found in the other. Until then the profile is a preference, not a measurement.
+- **The tool itself is tested** on made-up answers whose structure is known: it recovers it, and it
+  rejects statements filed under the wrong intelligence, weak ones and repeated ones.
+- Maximum likelihood on numpy and scipy, both already here: no new dependency. Answers from 1 to 5
+  are treated as numbers.
+
 ## Measured against the acceptance targets
 
 On the development laptop (i5-8365U, 8 GB for Docker), 2027-01-01. "Mock" is the kind cluster with

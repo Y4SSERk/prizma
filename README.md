@@ -13,7 +13,7 @@ flowchart LR
   B[Browser] --> C[Caddy<br/>HTTPS, React build, rate limit]
   C --> K[core<br/>accounts, MI test, classes, mastery]
   C --> T[content API<br/>uploads, lessons, quizzes]
-  C --> I[inference<br/>embeddings, NLI, DIKW, mastery]
+  C --> I[inference<br/>embeddings, NLI, DIKW, mastery, grades, reviews]
   W[content worker<br/>LangGraph, LLM] --> I
   T & W & K --> P[(PostgreSQL<br/>one schema each)]
   K --> I
@@ -52,21 +52,24 @@ printed English only). A locked or damaged file is refused with the reason.
 
 ## Models
 
-Two models are trained here and two are pretrained (MiniLM embeddings and NLI, ONNX int8).
+Four models are trained here and two are pretrained (MiniLM embeddings and NLI, ONNX int8).
 
 | Model | Data | Test result | Best baseline |
 | --- | --- | --- | --- |
 | DIKW tagger | 300 passages from 17 open PDFs, split by PDF, **labelled by an LLM, not checked by hand** | Macro-F1 0.546 (95% CI 0.43–0.63, 44 passages) | 0.387 |
 | Knowledge tracing | ASSISTments 2009–2010, split by student | AUC 0.758 | 0.620 |
+| Open answers | ASAP-SAS, 6,000 answers to 10 questions, split by question | Weighted kappa 0.428 (two people: 0.841), practice only | 0.120 |
 
 ```bash
 make models corpus                     # pretrained models, training PDFs, passages to label
 make suggest accept                    # LLM labels; `make label` to check them by hand
-make kt-data train                     # DVC pipeline: validate, split, train, compare
+make kt-data grade-data train          # DVC pipeline: validate, split, train, compare
 make ml-up                             # MLflow :5000, Airflow :8090
 make register promote MODEL=kt         # gates on the frozen test set, live within 60 s
 make rollback MODEL=kt
 ```
+
+`make validate-mi` checks the MI test itself by factor analysis, once 200 people have taken it.
 
 Promotion refuses a model that does not beat both its baseline and the current champion.
 
@@ -112,5 +115,6 @@ and runs the smoke test on a kind cluster. Every night: golden LLM tests (needs 
 
 Knowledge tracing uses the
 [ASSISTments 2009–2010 skill builder data](https://sites.google.com/site/assistmentsdata/home/2009-2010-assistment-data/skill-builder-data-2009-2010)
-(the corrected file). Sources and licences of the training PDFs are in
+(the corrected file). The answer grader uses the
+[ASAP-SAS answers](https://doi.org/10.5281/zenodo.7641696) (CC BY 4.0). Sources and licences of the training PDFs are in
 [ml/corpus.json](ml/corpus.json). Neither is in this repository.
