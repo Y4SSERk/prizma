@@ -1,4 +1,4 @@
-import type { Level, NextStep, Progress } from "./types";
+import type { Level, NextStep, OpenAnswer, Progress } from "./types";
 
 export interface Intelligence {
   id: string;
@@ -49,6 +49,12 @@ export function levelList(ids: Level[]): string {
   const names = ids.map(levelName);
   return names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`;
 }
+
+export const OPEN_TEXT: Record<OpenAnswer["grade"], string> = {
+  right: "This says it.",
+  partial: "Part of it is there.",
+  wrong: "This does not match the answer yet.",
+};
 
 export const STEP_TEXT: Record<NextStep, string> = {
   remediate: "Read again",
