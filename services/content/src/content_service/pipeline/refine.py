@@ -167,17 +167,17 @@ def system_prompt(max_concepts: int = MAX_CONCEPTS, *, compact: bool = False) ->
 _WORD = re.compile(r"[a-z][a-z'\-]+")
 
 
-def _content_words(text: str) -> set[str]:
+def content_words(text: str) -> set[str]:
     return {normalize(w) for w in _WORD.findall(text.lower()) if w not in STOPWORDS and len(w) > 3}
 
 
 def is_grounded(claim: str, sources: list[str], threshold: float = GROUNDING_THRESHOLD) -> bool:
-    words = _content_words(claim)
+    words = content_words(claim)
     if not words:
         return False
     source_words: set[str] = set()
     for sentence in sources:
-        source_words |= _content_words(sentence)
+        source_words |= content_words(sentence)
     return len(words & source_words) / len(words) >= threshold
 
 

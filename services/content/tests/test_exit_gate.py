@@ -1,4 +1,7 @@
-"""Week 2 exit gate (spec section 10): a 30-page PDF gives chunks + concepts in under 20 s.
+"""Exit gates (spec section 10), against the real primary LLM.
+
+- Week 2: a 30-page PDF gives chunks + concepts in under 20 s.
+- Week 3: the first formats are readable in under 60 s, and rerunning the PDF is a cache hit.
 
 Calls the real primary LLM, so it is opt-in: PRIZMA_EXIT_GATE=1 and LLM_PRIMARY_KEY set
 (read from the environment or .env). Point PRIZMA_EXIT_GATE_PDF at a real course PDF to test
@@ -12,8 +15,11 @@ from pathlib import Path
 import httpx
 import pytest
 
+from content_service.cache import MemoryCache
 from content_service.config import ContentSettings
+from content_service.pipeline.generate import FormatGenerator, build_sections, summarize
 from content_service.pipeline.graph import build_graph
+from content_service.pipeline.routing import DEFAULT_PROFILE, top_intelligences
 from content_service.worker import build_llm
 
 pytestmark = [
@@ -106,3 +112,38 @@ async def test_thirty_page_pdf_under_twenty_seconds(pdf_factory):
     assert state["chunks"] and len(state["concepts"]) >= 10
     assert state["concept_source"] == "primary"
     assert elapsed < 20
+
+
+async def test_first_formats_under_sixty_seconds_and_rerun_is_free(pdf_factory):
+    settings = ContentSettings(_env_file=Path(__file__).parents[3] / ".env")
+    if not settings.llm_primary_key:
+        pytest.skip("LLM_PRIMARY_KEY is not set")
+    source = os.environ.get("PRIZMA_EXIT_GATE_PDF")
+    pdf = _read(source) if source else pdf_factory(_thirty_page_course())
+    cache = MemoryCache()
+    intelligences = top_intelligences(DEFAULT_PROFILE)
+
+    async def first_formats(llm):
+        state = await build_graph(llm, cache).ainvoke({"pdf": pdf, "max_pages": 80, "timings": {}})
+        first = build_sections(state["chunks"])[0]
+        generator = FormatGenerator(llm, cache)
+        result = await generator.ensure_section(
+            first, intelligences, ["data", "information"], [c.name for c in state["concepts"]]
+        )
+        return state, result
+
+    async with httpx.AsyncClient() as client:
+        llm = build_llm(settings, client)
+        start = time.perf_counter()
+        _state, result = await first_formats(llm)
+        elapsed = time.perf_counter() - start
+        rerun_start = time.perf_counter()
+        state2, again = await first_formats(llm)
+        rerun = time.perf_counter() - rerun_start
+
+    print(f"\nfirst formats: {result.generated} in {elapsed:.1f}s {summarize([result])}")
+    print(f"rerun: {rerun:.2f}s, concepts {state2['llm']}, formats cached {again.cached}")
+    assert result.generated == 6 and not result.missing
+    assert elapsed < 60
+    assert state2["llm"]["cache_hit"] is True
+    assert again.cached == 6 and again.generated == 0 and not again.calls

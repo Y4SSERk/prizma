@@ -18,13 +18,22 @@ import httpx
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from content_service import jobqueue
+from content_service.cache import DbCache
 from content_service.config import ContentSettings, get_settings
 from content_service.db import make_engine, make_sessionmaker
 from content_service.models import CourseStatus, Job
+from content_service.pipeline.generate import LEVELS, FormatGenerator
 from content_service.pipeline.graph import build_graph
 from content_service.pipeline.llm import LLMClient, LLMEndpoint
 from content_service.pipeline.pdf import PdfRejected
-from content_service.processing import JOB_KIND, process_course, set_course_status
+from content_service.processing import (
+    GENERATE_KIND,
+    JOB_KIND,
+    RetryLater,
+    generate_formats,
+    process_course,
+    set_course_status,
+)
 from prizma_common.logging import configure_logging
 
 log = logging.getLogger("content.worker")
@@ -33,25 +42,36 @@ STALE_CHECK_SECONDS = 30
 
 
 def build_llm(settings: ContentSettings, client: httpx.AsyncClient) -> LLMClient:
-    return LLMClient(
-        [
-            LLMEndpoint(
-                name="primary",
-                base_url=settings.llm_primary_url,
-                model=settings.llm_primary_model,
-                api_key=settings.llm_primary_key,
-                timeout_seconds=settings.llm_primary_timeout_seconds,
-                requires_key=True,
-            ),
-            LLMEndpoint(
-                name="fallback",
-                base_url=settings.llm_fallback_url,
-                model=settings.llm_fallback_model,
-                timeout_seconds=settings.llm_fallback_timeout_seconds,
-            ),
-        ],
-        client,
+    def extra(model: str) -> dict[str, str]:
+        effort = settings.llm_reasoning_effort
+        return {"reasoning_effort": effort} if effort and "gpt-oss" in model else {}
+
+    hosted = [
+        LLMEndpoint(
+            name=name,
+            base_url=settings.llm_primary_url,
+            model=model,
+            api_key=settings.llm_primary_key,
+            timeout_seconds=settings.llm_primary_timeout_seconds,
+            requires_key=True,
+            extra=extra(model),
+        )
+        for name, model in (
+            ("primary", settings.llm_primary_model),
+            ("secondary", settings.llm_secondary_model),
+        )
+        if model
+    ]
+    local = LLMEndpoint(
+        name="fallback",
+        base_url=settings.llm_fallback_url,
+        model=settings.llm_fallback_model,
+        timeout_seconds=settings.llm_fallback_timeout_seconds,
     )
+    return LLMClient([*hosted, local], client)
+
+
+MAX_DEFERRALS = 48  # a generate job waiting on the LLM quota gives up after this many waits
 
 
 class Worker:
@@ -60,11 +80,13 @@ class Worker:
         settings: ContentSettings,
         sessionmaker: async_sessionmaker[AsyncSession],
         graph,
+        generator: FormatGenerator | None = None,
         worker_id: str | None = None,
     ) -> None:
         self.settings = settings
         self.sessionmaker = sessionmaker
         self.graph = graph
+        self.generator = generator
         self.worker_id = worker_id or f"{socket.gethostname()}-{os.getpid()}"
         self.stop = asyncio.Event()
         self.heartbeat = Path(settings.worker_heartbeat_path)
@@ -82,36 +104,77 @@ class Worker:
         await self.handle(job)
         return True
 
+    async def _execute(self, job: Job, course_id: uuid.UUID) -> dict:
+        if job.kind == JOB_KIND:
+            return await process_course(
+                self.sessionmaker, self.graph, course_id, self.settings.max_pages
+            )
+        if job.kind == GENERATE_KIND and self.generator is not None:
+            levels = [lv for lv in job.payload.get("levels", []) if lv in LEVELS]
+            if not levels:
+                raise PdfRejected("generate job without valid levels")
+            return await generate_formats(self.sessionmaker, self.generator, course_id, levels)
+        raise PdfRejected(f"unknown job kind {job.kind!r}")
+
     async def handle(self, job: Job) -> None:
         log.info(
             "job started", extra={"job_id": str(job.id), "kind": job.kind, "attempt": job.attempts}
         )
-        course_id = uuid.UUID(job.payload["course_id"]) if "course_id" in job.payload else None
         try:
-            if job.kind != JOB_KIND or course_id is None:
-                raise PdfRejected(f"unknown job kind {job.kind!r}")
-            result = await process_course(
-                self.sessionmaker, self.graph, course_id, self.settings.max_pages
-            )
+            course_id = uuid.UUID(job.payload["course_id"])
+        except (KeyError, ValueError, TypeError):
+            course_id = None
+        try:
+            if course_id is None:
+                raise PdfRejected("job payload has no valid course_id")
+            result = await self._execute(job, course_id)
+        except RetryLater as later:
+            deferrals = int((job.result or {}).get("deferrals", 0)) + 1
+            if deferrals <= MAX_DEFERRALS:
+                async with self.sessionmaker() as session:
+                    await jobqueue.defer(
+                        session,
+                        job,
+                        later.seconds,
+                        str(later),
+                        result={**later.result, "deferrals": deferrals},
+                    )
+                log.warning(
+                    "job deferred",
+                    extra={
+                        "job_id": str(job.id),
+                        "seconds": later.seconds,
+                        "missing": later.result,
+                    },
+                )
+                return
+            await self._fail(job, course_id, f"gave up after {MAX_DEFERRALS} waits: {later}", False)
+            return
         except Exception as exc:
             retryable = not isinstance(exc, PdfRejected | LookupError)
             message = str(exc) if isinstance(exc, PdfRejected) else f"{type(exc).__name__}: {exc}"
-            async with self.sessionmaker() as session:
-                retry = await jobqueue.fail(session, job, message, retryable=retryable)
-                if course_id is not None:
-                    status = CourseStatus.QUEUED if retry else CourseStatus.FAILED
-                    await set_course_status(session, course_id, status, None if retry else message)
-            level = logging.WARNING if retry else logging.ERROR
-            log.log(
-                level,
-                "job failed",
-                extra={"job_id": str(job.id), "retry": retry, "error": message},
-                exc_info=retryable,
-            )
+            await self._fail(job, course_id, message, retryable)
             return
         async with self.sessionmaker() as session:
             await jobqueue.complete(session, job.id, result)
-        log.info("job succeeded", extra={"job_id": str(job.id)})
+        log.info("job succeeded", extra={"job_id": str(job.id), "kind": job.kind})
+
+    async def _fail(
+        self, job: Job, course_id: uuid.UUID | None, message: str, retryable: bool
+    ) -> None:
+        async with self.sessionmaker() as session:
+            retry = await jobqueue.fail(session, job, message, retryable=retryable)
+            # Only the analysis job decides the course status; a format job failing leaves the
+            # course readable (its levels report what is missing).
+            if course_id is not None and job.kind == JOB_KIND:
+                status = CourseStatus.QUEUED if retry else CourseStatus.FAILED
+                await set_course_status(session, course_id, status, None if retry else message)
+        log.log(
+            logging.WARNING if retry else logging.ERROR,
+            "job failed",
+            extra={"job_id": str(job.id), "retry": retry, "error": message},
+            exc_info=retryable,
+        )
 
     async def run(self) -> None:
         log.info("worker started", extra={"worker_id": self.worker_id})
@@ -140,11 +203,19 @@ class Worker:
 async def main() -> None:
     settings = get_settings()
     configure_logging("content-worker", settings.log_level)
-    engine = make_engine(settings.database_url, pool_size=2)
+    # Pool: the job loop + one cache session per concurrent section.
+    engine = make_engine(settings.database_url, pool_size=settings.generation_concurrency + 2)
     async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(retries=1)) as client:
-        worker = Worker(
-            settings, make_sessionmaker(engine), build_graph(build_llm(settings, client))
+        sessionmaker = make_sessionmaker(engine)
+        llm = build_llm(settings, client)
+        cache = DbCache(sessionmaker)
+        generator = FormatGenerator(
+            llm,
+            cache,
+            concurrency=settings.generation_concurrency,
+            max_wait=settings.generation_max_wait_seconds,
         )
+        worker = Worker(settings, sessionmaker, build_graph(llm, cache), generator)
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGTERM, signal.SIGINT):
             with contextlib.suppress(NotImplementedError):  # not available on Windows

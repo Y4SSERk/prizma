@@ -1,6 +1,7 @@
 import json
 import uuid
 from collections import defaultdict
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from pathlib import PurePath
 from typing import Annotated
@@ -85,6 +86,19 @@ async def upload_course(
     title: Annotated[str | None, Form(max_length=200)] = None,
     mi_scores: Annotated[str | None, Form(description="JSON array of 9 scores in [0, 1]")] = None,
 ) -> CourseCreated:
+    since = datetime.now(UTC) - timedelta(days=1)
+    recent = await session.scalar(
+        select(func.count())
+        .select_from(Course)
+        .where(Course.owner_id == uuid.UUID(principal.sub), Course.created_at >= since)
+    )
+    if (recent or 0) >= settings.max_courses_per_day:
+        # Protects the free LLM daily budget (spec risk table: daily lesson quota per user).
+        raise HTTPException(
+            status.HTTP_429_TOO_MANY_REQUESTS,
+            f"Daily limit of {settings.max_courses_per_day} courses reached",
+            headers={"Retry-After": "3600"},
+        )
     if (file.content_type or "").split(";")[0].strip().lower() not in PDF_TYPES:
         raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "Only PDF files are accepted")
     scores = _parse_scores(mi_scores)

@@ -75,7 +75,7 @@ Three human roles and one machine role; every request carries a JWT role claim o
 
 ## 3. Non-functional requirements and resource budget
 
-The app runs in about 1.4 GB of RAM; MLflow, Prefect and monitoring start only when needed, so the full stack peaks at about 2.6 GB on a 4 vCPU, 8 GB laptop with no GPU.
+The app runs in about 1.4 GB of RAM; MLflow, Airflow and monitoring start only when needed, so the full stack peaks at about 3.8 GB on a 4 vCPU, 8 GB laptop with no GPU.
 
 | Area | Target |
 | --- | --- |
@@ -99,11 +99,11 @@ The app runs in about 1.4 GB of RAM; MLflow, Prefect and monitoring start only w
 | `app` | inference-service (onnxruntime, int8) | 448 MB | Always |
 | `app` | postgres (one schema per service) | 256 MB | Always |
 |  | **`app` total** | **≈ 1.4 GB** | Day-to-day use and demos |
-| `ml` | mlflow + prefect-server + prefect process worker | 896 MB | Training, nightly retrain, drift checks |
+| `ml` | mlflow + airflow (API server, scheduler, DAG processor; LocalExecutor) | 2 GB (estimate, to be measured in week 7) | Training, nightly retrain, drift checks |
 | `monitoring` | prometheus (7-day retention) + grafana | 352 MB | Drift demo, load tests, final presentation |
-|  | **All profiles** | **≈ 2.6 GB** | Peak |
+|  | **All profiles** | **≈ 3.8 GB** | Peak |
 
-**Why lesson jobs don’t need Prefect:** content-worker pulls jobs from a Postgres table with `SELECT … FOR UPDATE SKIP LOCKED`. No broker, no scheduling delay, and the job survives restarts. Prefect is kept for batch flows only (retrain, drift, delayed labels).
+**Why lesson jobs don’t need Airflow:** content-worker pulls jobs from a Postgres table with `SELECT … FOR UPDATE SKIP LOCKED`. No broker, no scheduling delay, and the job survives restarts. Airflow is kept for batch DAGs only (retrain, drift, delayed labels), with the LocalExecutor so it needs no Celery or Redis.
 
 ## 4. Microservices architecture
 
@@ -121,7 +121,7 @@ flowchart TD
     W --> PG[(PostgreSQL<br/>schema per service · jobs · cache · embeddings)]
     INF --> SQ[(SQLite<br/>predictions + model version)]
     INF -. loads @champion .-> MLF[MLflow · profile ml]
-    PF[Prefect · profile ml] -. flow state .-> PG
+    AF[Airflow · profile ml] -. DAG state .-> PG
     PR[Prometheus + Grafana · profile monitoring]
 ```
 
@@ -151,7 +151,7 @@ prizma/
   services/core  services/content  services/inference
   libs/prizma-common  frontend/
   ml/   (dvc.yaml, params.yaml, training code)
-  flows/  (Prefect batch flows)
+  dags/  (Airflow batch DAGs)
   infra/compose  infra/k8s (kustomize)  infra/terraform
   .github/workflows/
 ```
@@ -193,7 +193,7 @@ Users authenticate with short-lived RS256 JWTs that each service verifies locall
 
 ## 6. Tech stack ranked by importance
 
-28 technologies, each with one job; every tool from the brief is present, with uv replacing Poetry + venv. The bottom three are in for the brief, not because Prizma needs them at this scale, so they get minimal setups and stay off the critical path.
+28 technologies, each with one job; every tool from the brief is present, with uv replacing Poetry + venv and Airflow replacing the brief’s workflow orchestrator. The bottom three are in for the brief, not because Prizma needs them at this scale, so they get minimal setups and stay off the critical path.
 
 | Rank | Tech | Goal in Prizma | Score | In brief |
 | --- | --- | --- | --- | --- |
@@ -201,7 +201,7 @@ Users authenticate with short-lived RS256 JWTs that each service verifies locall
 | 2 | FastAPI | APIs for the 3 services + prediction endpoints | 10/10 | Yes |
 | 3 | LLM API | Generates adapted formats, extracts concepts, builds quizzes: the core product value | 10/10 | No |
 | 4 | Git + GitHub | Version control, PRs, branch protection | 10/10 | Yes |
-| 5 | PostgreSQL | Domain data, job queue, format cache, embeddings, MLflow + Prefect storage | 9/10 | No |
+| 5 | PostgreSQL | Domain data, job queue, format cache, embeddings, MLflow + Airflow storage | 9/10 | No |
 | 6 | JWT (PyJWT, RS256) | Stateless auth with roles, verified inside each service | 9/10 | Yes (your requirement) |
 | 7 | scikit-learn | DIKW tagger, grader, GMM, baselines | 9/10 | Yes |
 | 8 | Docker | Slim multi-stage images for every service | 9/10 | Yes |
@@ -219,7 +219,7 @@ Users authenticate with short-lived RS256 JWTs that each service verifies locall
 | 20 | Evidently + custom stat checks | Data and prediction drift (PSI, KS, χ²) | 7/10 | Yes |
 | 21 | Prometheus + Grafana | Service metrics, model latency, token cost, drift alerts | 7/10 | Yes |
 | 22 | React + Vite | Fast static frontend (7 screens) | 7/10 | No |
-| 23 | Prefect | Batch flows only: retrain, drift checks, delayed-label evaluation | 6/10 | Yes |
+| 23 | Airflow (LocalExecutor) | Batch DAGs only: retrain, drift checks, delayed-label evaluation | 6/10 | No (replaces the brief’s orchestrator) |
 | 24 | SQLite | Prediction log with model version | 6/10 | Yes |
 | 25 | Caddy | Reverse proxy, HTTPS, rate limiting, serves the frontend | 6/10 | No |
 | 26 | Terraform | Creates the kind cluster, namespaces, secrets as code | 4/10 | Yes |
@@ -235,7 +235,7 @@ Users authenticate with short-lived RS256 JWTs that each service verifies locall
 | Simple baseline model | Every task has a baseline logged in the same MLflow run (section 7) |
 | Train / validation / test split | Fixed seed, grouped or time-aware, test set frozen in DVC (section 7) |
 | Explicit promotion + rollback | `make promote` with gates; `make rollback` moves `@champion` back to `@previous` |
-| Drift simulation + delayed evaluation | `make simulate-drift`; Prefect flow joins late labels onto the SQLite log (section 8) |
+| Drift simulation + delayed evaluation | `make simulate-drift`; Airflow DAG joins late labels onto the SQLite log (section 8) |
 
 **Note on uv:** the brief names “venv and Poetry”. uv creates and manages the venv and replaces Poetry’s lock file; `pyproject.toml` stays in the standard PEP 621 format, which Poetry 2 also reads.
 
@@ -276,7 +276,7 @@ Six trained classic models and two pretrained int8 ONNX models cover every repea
 
 ## 8. Testing, CI/CD, monitoring and drift
 
-A PR merges only when lint, tests and data checks pass in under 5 minutes; drift is caught by a daily Prefect flow and shown in Grafana.
+A PR merges only when lint, tests and data checks pass in under 5 minutes; drift is caught by a daily Airflow DAG and shown in Grafana.
 
 **Testing pyramid**
 
@@ -310,7 +310,7 @@ A PR merges only when lint, tests and data checks pass in under 5 minutes; drift
 **ML quality, drift simulation and delayed evaluation (`ml` profile)**
 
 - Reference = training snapshot (DVC); current = last 7 days of the SQLite log.
-- Daily Prefect flow `monitor_models`: Evidently data + prediction drift report, plus PSI per feature, KS test, χ² on predicted classes, mean embedding shift for the DIKW tagger.
+- Daily Airflow DAG `monitor_models`: Evidently data + prediction drift report, plus PSI per feature, KS test, χ² on predicted classes, mean embedding shift for the DIKW tagger.
 - Delayed labels (exam answers for KT, teacher corrections for DIKW, recall at review time) are joined onto `predictions.label` by `id`, then rolling AUC / F1 per `model_version` is computed.
 - `make simulate-drift` replays shifted data: new-subject PDFs for DIKW, weaker synthetic students for KT. Expected: drift alert fires, delayed metric drops, a retrain is proposed (never auto-promoted).
 
@@ -376,7 +376,7 @@ The MVP cuts features, never infrastructure: Solo mode end to end plus Classroom
 | 4 | Inference + first model | inference-service, ONNX int8 embeddings + NLI, API key, SQLite log, DVC pipeline, 300 DIKW labels, baseline + LogReg, MLflow tracking + registry, `promote` | DIKW model beats baseline, set as `@champion` |
 | 5 | Learning loop | MI test + profile, quiz agent, QCM grading, next-step rules, Leitner reviews, knowledge tracing (ASSISTments, LightGBM vs baseline) | KT beats baseline; mastery updates after each quiz |
 | 6 | Frontend + Classroom-lite | 7 screens, create/join class with QR, class-average lesson | Full Solo flow and class join work in the browser |
-| 7 | Monitoring + model ops | `monitoring` profile (Prometheus, 3 Grafana dashboards), Prefect `monitor_models` (Evidently + PSI/KS/χ²), delayed-label join, `simulate-drift`, `rollback`, `cd.yml` | Drift demo fires an alert; rollback takes one command |
+| 7 | Monitoring + model ops | `monitoring` profile (Prometheus, 3 Grafana dashboards), Airflow `monitor_models` DAG (Evidently + PSI/KS/χ²), delayed-label join, `simulate-drift`, `rollback`, `cd.yml` | Drift demo fires an alert; rollback takes one command |
 | 8 | Infrastructure | Terraform (kind cluster, namespaces, secrets), Kustomize manifests, kind smoke test in CI, security test suite | `terraform apply` + smoke test green |
 | 9 | Hardening + buffer | Check against the RAM/latency/token budgets, nightly golden tests, Feast (stretch), README + demo video | All MVP acceptance criteria met (section 12) |
 

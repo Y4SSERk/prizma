@@ -1,7 +1,9 @@
 """content-service fixtures: real Postgres (content schema), RS256 tokens, generated PDFs."""
 
 import asyncio
+import json
 import os
+import re
 import textwrap
 import time
 import uuid
@@ -21,6 +23,7 @@ from content_service.config import ContentSettings
 from content_service.db import get_session
 from content_service.main import create_app
 from content_service.migrate import upgrade
+from content_service.pipeline.llm import LLMClient, LLMEndpoint
 from prizma_common.auth import JWTVerifier, StaticKeyProvider, jwk_thumbprint
 
 TEST_DATABASE_URL = os.environ.get(
@@ -299,3 +302,105 @@ async def api(app: FastAPI, signing_key: rsa.RSAPrivateKey) -> AsyncIterator[Api
         transport=httpx.ASGITransport(app=app), base_url="http://test"
     ) as client:
         yield Api(client, signing_key)
+
+
+# --- fake LLM (OpenAI-compatible) -------------------------------------------------------------
+
+
+class FakeLLM:
+    """Answers the concept and format calls from the request itself; counts calls by schema."""
+
+    CONCEPTS = ("photosynthesis", "calvin cycle", "cellular respiration", "glycolysis", "atp")
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+        self.format_response: httpx.Response | None = None  # e.g. a 429 to simulate quota
+        self.drop: set[tuple[str, str]] = set()  # pairs the "model" forgets to return
+
+    def client(self) -> LLMClient:
+        async def no_sleep(_: float) -> None:
+            return None
+
+        return LLMClient(
+            [
+                LLMEndpoint("primary", "https://groq.test/v1", "big", 5, "key", True),
+                LLMEndpoint("secondary", "https://groq.test/v1", "small", 5, "key", True),
+                LLMEndpoint("fallback", "http://ollama.test/v1", "local", 5),
+            ],
+            httpx.AsyncClient(transport=httpx.MockTransport(self.handler)),
+            sleep=no_sleep,
+        )
+
+    def count(self, prefix: str) -> int:
+        return sum(1 for c in self.calls if c.startswith(prefix))
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        name = body["response_format"]["json_schema"]["name"]
+        self.calls.append(name)
+        user = body["messages"][1]["content"]
+        if name.startswith("course_concepts"):
+            data = self._concepts(user)
+        else:
+            if self.format_response is not None:
+                return self.format_response
+            data = self._formats(user)
+        return httpx.Response(
+            200,
+            json={
+                "choices": [{"message": {"content": json.dumps(data)}, "finish_reason": "stop"}],
+                "usage": {"prompt_tokens": 900, "completion_tokens": 120},
+            },
+        )
+
+    def _concepts(self, digest: str) -> dict:
+        ids = {}
+        for line in digest.splitlines():
+            if line.startswith("c") and " | " in line:
+                cid, term = line.split(" | ")[:2]
+                ids[term.lower()] = cid
+        concepts = [
+            {"id": ids[t], "name": "", "definition": "", "prerequisites": [], "merge": []}
+            for t in self.CONCEPTS
+            if t in ids
+        ]
+        for c in concepts:
+            if c["id"] == ids.get("glycolysis"):
+                c["prerequisites"] = [ids["cellular respiration"]]
+        return {"concepts": concepts}
+
+    def _formats(self, user: str) -> dict:
+        from content_service.pipeline.generate import PROMPTS
+
+        wanted = re.findall(r"\((\w+), (\w+)\)", user.split("(intelligence, level):")[1])
+        chunks = [int(c) for c in re.findall(r"\[c(\d+)\]", user)]
+        text = re.search(r"\[c\d+\] ([^\[]{0,120})", user).group(1).strip()
+        formats = []
+        for intel, level in wanted:
+            if (intel, level) in self.drop:
+                continue
+            kind = PROMPTS.intelligences[intel]["blocks"][0]
+            block = {"kind": kind, "heading": "", "text": "", "items": []}
+            if kind in ("paragraph", "mnemonic", "analogy"):
+                block["text"] = text
+            elif kind == "diagram":
+                block["text"] = 'flowchart TD\n  A["Light"] --> B["Glucose"]'
+            elif kind == "table":
+                block["items"] = ["Term | Meaning", f"{intel} | {text[:40]}"]
+            else:
+                block["items"] = [text]
+            formats.append(
+                {
+                    "intelligence": intel,
+                    "level": level,
+                    "title": f"{intel} {level}",
+                    "blocks": [block],
+                    "source_chunks": chunks[:1],
+                }
+            )
+        return {"formats": formats}
+
+
+@pytest.fixture
+def fake_llm() -> FakeLLM:
+    return FakeLLM()

@@ -8,7 +8,7 @@ Adaptive learning platform: one course PDF → lessons shaped for Gardner's 9 in
 - 3 FastAPI services: `services/core` (auth, classes, learning), `services/content` (API + worker mode, same image), `services/inference` (ML behind API key).
 - Shared library: `libs/prizma-common` (JWT verification, settings, logging, metrics, schemas).
 - PostgreSQL: one instance, **one schema per service**; no service reads another's schema.
-- Lesson jobs: Postgres `jobs` table with `SELECT … FOR UPDATE SKIP LOCKED`. Prefect is for batch flows only.
+- Lesson jobs: Postgres `jobs` table with `SELECT … FOR UPDATE SKIP LOCKED`. Airflow (LocalExecutor) is for batch DAGs only.
 - SQLite only for the inference prediction log (WAL mode, single replica).
 - Caddy is the only entry point.
 

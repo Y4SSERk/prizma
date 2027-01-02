@@ -106,3 +106,39 @@ async def test_unknown_ids_404(api):
     headers = api.bearer(api.token())
     assert (await api.client.get(f"/courses/{uuid.uuid4()}", headers=headers)).status_code == 404
     assert (await api.client.get(f"/jobs/{uuid.uuid4()}", headers=headers)).status_code == 404
+
+
+async def test_daily_upload_quota(api, sample_pdf, settings):
+    token = api.token("student")
+    for _ in range(settings.max_courses_per_day):
+        assert (await api.upload(token, sample_pdf)).status_code == 202
+    r = await api.upload(token, sample_pdf)
+    assert r.status_code == 429 and r.headers["retry-after"] == "3600"
+    # The limit is per user.
+    assert (await api.upload(api.token("student"), sample_pdf)).status_code == 202
+
+
+async def test_lesson_endpoints_are_owner_only(api, sample_pdf):
+    body = (await api.upload(api.token("teacher"), sample_pdf)).json()
+    intruder = api.bearer(api.token("teacher"))
+    cid = body["course_id"]
+    for path in (f"/lessons/{cid}", f"/lessons/{cid}/levels/data"):
+        assert (await api.client.get(path, headers=intruder)).status_code == 404
+    assert (await api.client.get(f"/lessons/{cid}")).status_code == 401
+
+
+async def test_unknown_level_rejected(api, sample_pdf):
+    token = api.token()
+    cid = (await api.upload(token, sample_pdf)).json()["course_id"]
+    r = await api.client.get(f"/lessons/{cid}/levels/enlightenment", headers=api.bearer(token))
+    assert r.status_code == 422
+
+
+async def test_level_pending_while_course_is_analysed(api, sample_pdf):
+    token = api.token()
+    body = (await api.upload(token, sample_pdf)).json()
+    r = await api.client.get(
+        f"/lessons/{body['course_id']}/levels/wisdom", headers=api.bearer(token)
+    )
+    assert r.status_code == 202
+    assert r.json()["status"] == "pending" and r.json()["job_id"] is None  # nothing queued yet

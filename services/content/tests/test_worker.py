@@ -1,105 +1,172 @@
-import json
+import asyncio
 import uuid
+from datetime import UTC, datetime
 
 import httpx
 import pytest
 from sqlalchemy import select
 
+from content_service.cache import DbCache
 from content_service.models import Course, Job
+from content_service.pipeline.generate import FormatGenerator
 from content_service.pipeline.graph import build_graph
-from content_service.pipeline.llm import LLMClient, LLMEndpoint
+from content_service.processing import process_course
 from content_service.worker import Worker
 
-
-def _mock_llm(handler) -> LLMClient:
-    return LLMClient(
-        [
-            LLMEndpoint("primary", "https://groq.test/v1", "big", 5, "key", True),
-            LLMEndpoint("fallback", "http://ollama.test/v1", "small", 5),
-        ],
-        httpx.AsyncClient(transport=httpx.MockTransport(handler)),
-    )
+INTEL = ["linguistic", "logical_mathematical", "spatial"]  # default profile's top 3
 
 
-def _concepts_from_digest(request: httpx.Request) -> dict:
-    """Fake LLM: select every candidate whose term is in a fixed list, with one prerequisite."""
-    digest = json.loads(request.content)["messages"][1]["content"]
-    ids = {}
-    for line in digest.splitlines():
-        if line.startswith("c") and " | " in line:
-            cid, term = line.split(" | ")[:2]
-            ids[term.lower()] = cid
-    wanted = ["photosynthesis", "calvin cycle", "cellular respiration", "glycolysis", "atp"]
-    concepts = [
-        {"id": ids[t], "name": "", "definition": "", "prerequisites": [], "merge": []}
-        for t in wanted
-        if t in ids
-    ]
-    for c in concepts:
-        if c["id"] == ids.get("glycolysis"):
-            c["prerequisites"] = [ids["cellular respiration"]]
-    content = json.dumps({"concepts": concepts})
-    return {
-        "choices": [{"message": {"content": content}, "finish_reason": "stop"}],
-        "usage": {"prompt_tokens": 900, "completion_tokens": 120},
-    }
+class SerialCache(DbCache):
+    """Tests run every session on one connection (rolled back at the end), which cannot serve
+    two queries at once; production uses a pool. Serialize the concurrent section lookups."""
+
+    def __init__(self, sessionmaker):
+        super().__init__(sessionmaker)
+        self.lock = asyncio.Lock()
+
+    async def get_formats(self, keys):
+        async with self.lock:
+            return await super().get_formats(keys)
+
+    async def put_formats(self, rows):
+        async with self.lock:
+            return await super().put_formats(rows)
 
 
 @pytest.fixture
 def worker_factory(settings, sessionmaker, tmp_path):
     def make(llm=None) -> Worker:
         s = settings.model_copy(update={"worker_heartbeat_path": str(tmp_path / "hb")})
-        return Worker(s, sessionmaker, build_graph(llm), worker_id="test-worker")
+        cache = SerialCache(sessionmaker)
+        generator = FormatGenerator(llm, cache, max_wait=60)
+        return Worker(s, sessionmaker, build_graph(llm, cache), generator, worker_id="test")
 
     return make
 
 
-async def _upload(api, pdf):
-    token = api.token("teacher")
+async def _drain(worker: Worker) -> int:
+    n = 0
+    while await worker.run_once():
+        n += 1
+    return n
+
+
+async def _upload(api, pdf, token=None):
+    token = token or api.token("teacher")
     r = await api.upload(token, pdf)
-    assert r.status_code == 202
+    assert r.status_code == 202, r.text
     return token, r.json()
 
 
-async def test_end_to_end_with_llm(api, sample_pdf, worker_factory):
+async def test_upload_to_first_formats(api, sample_pdf, worker_factory, fake_llm):
     token, body = await _upload(api, sample_pdf)
-    worker = worker_factory(
-        _mock_llm(lambda req: httpx.Response(200, json=_concepts_from_digest(req)))
-    )
-    assert await worker.run_once() is True
-    assert await worker.run_once() is False
+    h, cid = api.bearer(token), body["course_id"]
+    assert await _drain(worker_factory(fake_llm.client())) == 2  # analysis, then formats
 
-    h = api.bearer(token)
-    course = (await api.client.get(f"/courses/{body['course_id']}", headers=h)).json()
-    assert course["status"] == "ready", course
-    assert course["page_count"] == 4 and course["concept_source"] == "primary"
-
-    chunks = (await api.client.get(f"/courses/{body['course_id']}/chunks", headers=h)).json()
-    assert len(chunks) == 4 and chunks[0]["page_start"] == 1
-
-    concepts = (await api.client.get(f"/courses/{body['course_id']}/concepts", headers=h)).json()
-    by_name = {c["name"]: c for c in concepts}
-    assert (
-        set(by_name)
-        == {"Photosynthesis", "Calvin cycle", "Cellular respiration", "Glycolysis", "ATP"}
-        or len(by_name) == 5
-    )
+    course = (await api.client.get(f"/courses/{cid}", headers=h)).json()
+    assert course["status"] == "ready" and course["concept_source"] == "primary"
+    concepts = (await api.client.get(f"/courses/{cid}/concepts", headers=h)).json()
     glyco = next(c for c in concepts if c["name"].lower() == "glycolysis")
     assert [p["name"].lower() for p in glyco["prerequisites"]] == ["cellular respiration"]
-    assert glyco["definition"].startswith("Glycolysis is the first stage")
+
+    overview = (await api.client.get(f"/lessons/{cid}", headers=h)).json()
+    total = len(overview["sections"])
+    assert overview["intelligences"] == INTEL
+    assert overview["levels"]["data"] == {
+        "ready_sections": total,
+        "total_sections": total,
+        "job_id": None,
+    }
+    assert overview["levels"]["knowledge"]["ready_sections"] == 0
+
+    r = await api.client.get(f"/lessons/{cid}/levels/information", headers=h)
+    assert r.status_code == 200
+    level = r.json()
+    assert level["status"] == "complete" and level["ready_sections"] == total
+    first = level["sections"][0]
+    assert [f["intelligence"] for f in first["formats"]] == INTEL
+    assert first["formats"][0]["blocks"] and first["formats"][0]["source_chunks"]
 
     job = (await api.client.get(f"/jobs/{body['job_id']}", headers=h)).json()
-    assert job["status"] == "succeeded"
-    assert job["result"]["llm"]["prompt_tokens"] == 900
-    assert job["result"]["chunks"] == 4
+    follow_up = job["result"]["generate_job_id"]
+    gen_job = (await api.client.get(f"/jobs/{follow_up}", headers=h)).json()
+    assert gen_job["status"] == "succeeded"
+    assert gen_job["result"]["generated"] == 6 * total and gen_job["result"]["missing"] == 0
+
+
+async def test_deeper_level_generated_on_demand_once(api, sample_pdf, worker_factory, fake_llm):
+    token, body = await _upload(api, sample_pdf)
+    h, cid = api.bearer(token), body["course_id"]
+    worker = worker_factory(fake_llm.client())
+    await _drain(worker)
+
+    r = await api.client.get(f"/lessons/{cid}/levels/knowledge", headers=h)
+    assert r.status_code == 202
+    pending = r.json()
+    assert pending["status"] == "generating" and pending["ready_sections"] == 0
+    again = (await api.client.get(f"/lessons/{cid}/levels/knowledge", headers=h)).json()
+    assert again["job_id"] == pending["job_id"]  # asking twice queues one job
+
+    calls = fake_llm.count("lesson_formats")
+    assert await _drain(worker) == 1
+    assert fake_llm.count("lesson_formats") > calls
+    r = await api.client.get(f"/lessons/{cid}/levels/knowledge", headers=h)
+    assert r.status_code == 200 and r.json()["status"] == "complete"
+
+
+async def test_reupload_costs_zero_llm_calls(api, sample_pdf, worker_factory, fake_llm):
+    token, _ = await _upload(api, sample_pdf)
+    worker = worker_factory(fake_llm.client())
+    await _drain(worker)
+    before = len(fake_llm.calls)
+
+    _, body = await _upload(api, sample_pdf, token)
+    await _drain(worker)
+    assert len(fake_llm.calls) == before  # concepts and formats both served from the cache
+    h = api.bearer(token)
+    course = (await api.client.get(f"/courses/{body['course_id']}", headers=h)).json()
+    assert course["status"] == "ready"
+    lesson = await api.client.get(f"/lessons/{body['course_id']}/levels/data", headers=h)
+    assert lesson.status_code == 200
+    job = (await api.client.get(f"/jobs/{body['job_id']}", headers=h)).json()
+    assert job["result"]["llm"]["cache_hit"] is True
+
+
+async def test_quota_exhausted_defers_without_spending_attempts(
+    api, sample_pdf, worker_factory, fake_llm, session
+):
+    fake_llm.format_response = httpx.Response(429, headers={"retry-after": "1800"})
+    token, body = await _upload(api, sample_pdf)
+    await _drain(worker_factory(fake_llm.client()))
+
+    h = api.bearer(token)
+    first = (await api.client.get(f"/jobs/{body['job_id']}", headers=h)).json()
+    gen = await session.get(Job, uuid.UUID(first["result"]["generate_job_id"]))
+    await session.refresh(gen)
+    assert gen.status == "queued" and gen.attempts == 0
+    assert (gen.run_after - datetime.now(UTC)).total_seconds() > 1700
+    assert gen.result["deferrals"] == 1 and gen.result["missing"] > 0
+    course = (await api.client.get(f"/courses/{body['course_id']}", headers=h)).json()
+    assert course["status"] == "ready"  # analysis done; only formats wait for the quota
+    r = await api.client.get(f"/lessons/{body['course_id']}/levels/data", headers=h)
+    assert r.status_code == 202 and r.json()["job_id"] == str(gen.id)
 
 
 async def test_degraded_mode_when_every_llm_fails(api, sample_pdf, worker_factory):
+    def down(request):
+        return httpx.Response(503)
+
+    from content_service.pipeline.llm import LLMClient, LLMEndpoint
+
+    llm = LLMClient(
+        [LLMEndpoint("primary", "https://groq.test/v1", "big", 5, "key", True)],
+        httpx.AsyncClient(transport=httpx.MockTransport(down)),
+    )
     token, body = await _upload(api, sample_pdf)
-    worker = worker_factory(_mock_llm(lambda req: httpx.Response(503)))
-    await worker.run_once()
-    h = api.bearer(token)
-    course = (await api.client.get(f"/courses/{body['course_id']}", headers=h)).json()
+    await _drain(worker_factory(llm))
+    course = (
+        await api.client.get(f"/courses/{body['course_id']}", headers=api.bearer(token))
+    ).json()
     assert course["status"] == "ready" and course["concept_source"] == "degraded"
     assert course["concept_count"] > 5
 
@@ -128,17 +195,16 @@ async def test_too_many_pages_rejected(api, pdf_factory, worker_factory, setting
 
 
 async def test_retry_is_idempotent(api, sample_pdf, worker_factory, sessionmaker):
-    from content_service.processing import process_course
-
     token, body = await _upload(api, sample_pdf)
     worker = worker_factory()
     await worker.run_once()
     # A second run over the same course (e.g. a retry after a crash) replaces, never duplicates.
     await process_course(sessionmaker, worker.graph, uuid.UUID(body["course_id"]), 10)
-    chunks = (
-        await api.client.get(f"/courses/{body['course_id']}/chunks", headers=api.bearer(token))
-    ).json()
+    h = api.bearer(token)
+    chunks = (await api.client.get(f"/courses/{body['course_id']}/chunks", headers=h)).json()
     assert len(chunks) == 4
+    overview = (await api.client.get(f"/lessons/{body['course_id']}", headers=h)).json()
+    assert [s["ord"] for s in overview["sections"]] == list(range(len(overview["sections"])))
 
 
 async def test_heartbeat_written(worker_factory):
