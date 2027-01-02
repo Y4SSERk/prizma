@@ -141,4 +141,4 @@ async def test_level_pending_while_course_is_analysed(api, sample_pdf):
         f"/lessons/{body['course_id']}/levels/wisdom", headers=api.bearer(token)
     )
     assert r.status_code == 202
-    assert r.json()["status"] == "pending" and r.json()["job_id"] is None  # nothing queued yet
+    assert r.json()["status"] == "pending" and r.json()["job_ids"] == []  # nothing queued yet

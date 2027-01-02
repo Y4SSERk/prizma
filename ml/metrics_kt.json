@@ -1,0 +1,16 @@
+{
+ "model": "lightgbm",
+ "val_auc": 0.7532,
+ "val_log_loss": 0.5461,
+ "logreg_val_auc": 0.741,
+ "lightgbm_val_auc": 0.7532,
+ "baseline_val_auc": 0.6343,
+ "baseline_val_log_loss": 0.6179,
+ "trees": 187,
+ "rows": {
+  "train": 183685,
+  "val": 37201,
+  "test": 38513
+ },
+ "onnx_sha256": "cffa32263591529c84dff27c6a9f9e58babf39dc8b1bb921e0375080b488fc72"
+}

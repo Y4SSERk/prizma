@@ -1,0 +1,84 @@
+name: nightly
+
+on:
+  schedule:
+    - cron: "0 2 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  # Needs the LLM_PRIMARY_KEY secret; without it the job says so and does nothing.
+  golden:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    env:
+      LLM_PRIMARY_KEY: ${{ secrets.LLM_PRIMARY_KEY }}
+    steps:
+      - id: key
+        run: |
+          if [ -n "$LLM_PRIMARY_KEY" ]; then echo "set=true" >> "$GITHUB_OUTPUT"
+          else echo "::warning::LLM_PRIMARY_KEY is not set: golden tests skipped"; fi
+      - if: steps.key.outputs.set
+        uses: actions/checkout@v7
+      - if: steps.key.outputs.set
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
+      - if: steps.key.outputs.set
+        run: |
+          uv sync --frozen
+          uv run --no-sync python scripts/fetch_models.py
+          PRIZMA_GOLDEN=1 uv run --no-sync pytest -m slow services/content/tests/test_golden.py
+
+  image-scan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: core, file: services/core/Dockerfile }
+          - { name: content, file: services/content/Dockerfile }
+          - { name: inference, file: services/inference/Dockerfile }
+          - { name: caddy, file: infra/caddy/Dockerfile }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          load: true
+          tags: prizma/${{ matrix.name }}:scan
+          cache-from: type=gha,scope=${{ matrix.name }}
+      # Pinned by commit (v0.36.0): this action's tags were hijacked once, in March 2026.
+      - uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
+        with:
+          image-ref: prizma/${{ matrix.name }}:scan
+          severity: CRITICAL,HIGH
+          ignore-unfixed: true
+          exit-code: "1"
+
+  dependencies:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951
+      - name: Python packages in the service images
+        run: |
+          uv export --frozen --no-dev --no-emit-workspace --no-hashes -o audit.txt -q \
+            --package core-service --package content-service --package inference-service
+          uvx pip-audit -r audit.txt --no-deps --disable-pip
+      - name: Training and MLflow packages  # never exposed: reported, not blocking
+        if: always()
+        run: |
+          uv export --frozen --all-packages --no-emit-workspace --no-hashes -o audit-all.txt -q
+          uvx pip-audit -r audit-all.txt --no-deps --disable-pip || echo "::warning::see the list above"
+      - name: Frontend
+        if: always()
+        run: npm --prefix frontend audit --omit=dev --audit-level=high

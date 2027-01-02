@@ -1,0 +1,221 @@
+{
+ "version": "1",
+ "items": [
+  {
+   "id": "linguistic_1",
+   "intelligence": "linguistic",
+   "text": "I enjoy reading books, articles or long posts in my free time.",
+   "weight": 2
+  },
+  {
+   "id": "logical_mathematical_1",
+   "intelligence": "logical_mathematical",
+   "text": "I like working out why something happens, step by step.",
+   "weight": 2
+  },
+  {
+   "id": "spatial_1",
+   "intelligence": "spatial",
+   "text": "I picture things in my head when I try to understand them.",
+   "weight": 2
+  },
+  {
+   "id": "bodily_kinesthetic_1",
+   "intelligence": "bodily_kinesthetic",
+   "text": "I learn best when I can try things with my hands.",
+   "weight": 2
+  },
+  {
+   "id": "musical_1",
+   "intelligence": "musical",
+   "text": "I often have a tune or a rhythm in my head.",
+   "weight": 2
+  },
+  {
+   "id": "interpersonal_1",
+   "intelligence": "interpersonal",
+   "text": "Friends often come to me to talk through a problem.",
+   "weight": 2
+  },
+  {
+   "id": "intrapersonal_1",
+   "intelligence": "intrapersonal",
+   "text": "I often think about my own goals and how to reach them.",
+   "weight": 2
+  },
+  {
+   "id": "naturalistic_1",
+   "intelligence": "naturalistic",
+   "text": "I like observing plants, animals, weather or landscapes.",
+   "weight": 2
+  },
+  {
+   "id": "existential_1",
+   "intelligence": "existential",
+   "text": "I often ask myself why things exist or what they mean.",
+   "weight": 2
+  },
+  {
+   "id": "linguistic_2",
+   "intelligence": "linguistic",
+   "text": "I can explain an idea clearly in writing.",
+   "weight": 1
+  },
+  {
+   "id": "logical_mathematical_2",
+   "intelligence": "logical_mathematical",
+   "text": "I am comfortable with numbers and quick mental calculations.",
+   "weight": 1
+  },
+  {
+   "id": "spatial_2",
+   "intelligence": "spatial",
+   "text": "Maps, charts and diagrams make sense to me quickly.",
+   "weight": 1
+  },
+  {
+   "id": "bodily_kinesthetic_2",
+   "intelligence": "bodily_kinesthetic",
+   "text": "I find it hard to sit still for a long time.",
+   "weight": 1
+  },
+  {
+   "id": "musical_2",
+   "intelligence": "musical",
+   "text": "I notice when a note is off or a beat is late.",
+   "weight": 1
+  },
+  {
+   "id": "interpersonal_2",
+   "intelligence": "interpersonal",
+   "text": "I understand a topic better after discussing it with others.",
+   "weight": 1
+  },
+  {
+   "id": "intrapersonal_2",
+   "intelligence": "intrapersonal",
+   "text": "I know my strengths and weaknesses well.",
+   "weight": 1
+  },
+  {
+   "id": "naturalistic_2",
+   "intelligence": "naturalistic",
+   "text": "I easily notice differences between similar things in nature.",
+   "weight": 1
+  },
+  {
+   "id": "existential_2",
+   "intelligence": "existential",
+   "text": "I enjoy talking about big questions such as justice, life or the universe.",
+   "weight": 1
+  },
+  {
+   "id": "linguistic_3",
+   "intelligence": "linguistic",
+   "text": "I notice how words are chosen and enjoy word games.",
+   "weight": 1
+  },
+  {
+   "id": "logical_mathematical_3",
+   "intelligence": "logical_mathematical",
+   "text": "I enjoy puzzles, strategy games or coding problems.",
+   "weight": 1
+  },
+  {
+   "id": "spatial_3",
+   "intelligence": "spatial",
+   "text": "I often draw or sketch to explain something.",
+   "weight": 1
+  },
+  {
+   "id": "bodily_kinesthetic_3",
+   "intelligence": "bodily_kinesthetic",
+   "text": "I am good at sports, dance, crafts or building things.",
+   "weight": 1
+  },
+  {
+   "id": "musical_3",
+   "intelligence": "musical",
+   "text": "Rhymes, songs or rhythm help me memorise things.",
+   "weight": 1
+  },
+  {
+   "id": "interpersonal_3",
+   "intelligence": "interpersonal",
+   "text": "I notice how people around me are feeling.",
+   "weight": 1
+  },
+  {
+   "id": "intrapersonal_3",
+   "intelligence": "intrapersonal",
+   "text": "I like having quiet time to think on my own.",
+   "weight": 1
+  },
+  {
+   "id": "naturalistic_3",
+   "intelligence": "naturalistic",
+   "text": "I enjoy sorting things into groups or categories.",
+   "weight": 1
+  },
+  {
+   "id": "existential_3",
+   "intelligence": "existential",
+   "text": "I want to know how what I learn fits into the bigger picture.",
+   "weight": 1
+  },
+  {
+   "id": "linguistic_4",
+   "intelligence": "linguistic",
+   "text": "I remember things better when I put them into my own words.",
+   "weight": 1
+  },
+  {
+   "id": "logical_mathematical_4",
+   "intelligence": "logical_mathematical",
+   "text": "I look for patterns and rules in what I learn.",
+   "weight": 1
+  },
+  {
+   "id": "spatial_4",
+   "intelligence": "spatial",
+   "text": "I can imagine how an object looks from another angle.",
+   "weight": 1
+  },
+  {
+   "id": "bodily_kinesthetic_4",
+   "intelligence": "bodily_kinesthetic",
+   "text": "I remember what I did better than what I read.",
+   "weight": 1
+  },
+  {
+   "id": "musical_4",
+   "intelligence": "musical",
+   "text": "I sing, play an instrument or make beats, even just for fun.",
+   "weight": 1
+  },
+  {
+   "id": "interpersonal_4",
+   "intelligence": "interpersonal",
+   "text": "I enjoy working in a group more than working alone.",
+   "weight": 1
+  },
+  {
+   "id": "intrapersonal_4",
+   "intelligence": "intrapersonal",
+   "text": "I learn from looking back at what I did well or badly.",
+   "weight": 1
+  },
+  {
+   "id": "naturalistic_4",
+   "intelligence": "naturalistic",
+   "text": "I care about how living things and their environment affect each other.",
+   "weight": 1
+  },
+  {
+   "id": "existential_4",
+   "intelligence": "existential",
+   "text": "I think about how today's choices affect future generations.",
+   "weight": 1
+  }
+ ]
+}

@@ -30,7 +30,7 @@ def _set_refresh_cookie(response: Response, settings: CoreSettings, raw: str) ->
     )
 
 
-def _clear_refresh_cookie(response: Response, settings: CoreSettings) -> None:
+def clear_refresh_cookie(response: Response, settings: CoreSettings) -> None:
     response.delete_cookie(
         key=settings.refresh_cookie_name,
         path=settings.refresh_cookie_path,
@@ -94,7 +94,7 @@ async def refresh(
     except RefreshError:
         # Starlette drops `response` when we raise, so attach the cookie-clearing header here.
         clear = Response()
-        _clear_refresh_cookie(clear, settings)
+        clear_refresh_cookie(clear, settings)
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED,
             "Invalid refresh token",
@@ -113,7 +113,7 @@ async def logout(request: Request, session: SessionDep, settings: SettingsDep) -
     if raw:
         await revoke_by_raw_token(session, raw)
     response = Response(status_code=status.HTTP_204_NO_CONTENT)
-    _clear_refresh_cookie(response, settings)
+    clear_refresh_cookie(response, settings)
     return response
 
 

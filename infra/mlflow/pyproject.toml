@@ -1,0 +1,12 @@
+[project]
+name = "prizma-mlflow-server"
+version = "0.1.0"
+description = "Dependencies of the MLflow server image (ml profile)."
+requires-python = ">=3.11,<3.12"
+dependencies = [
+    "mlflow>=3.10",
+    "psycopg2-binary>=2.9",  # MLflow stores its runs in Postgres
+]
+
+[tool.uv]
+package = false

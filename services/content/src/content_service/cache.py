@@ -8,17 +8,22 @@ as a JSON file) share one interface.
 """
 
 import hashlib
+import json
+import uuid
 from collections.abc import Sequence
+from contextvars import ContextVar
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
-import orjson
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from content_service.models import AdaptedOutput, LLMCacheEntry
+
+# Whose job is running: cached answers made from their PDF are erased with their account.
+cache_owner: ContextVar[uuid.UUID | None] = ContextVar("cache_owner", default=None)
 
 
 def sha256_hex(*parts: str) -> str:
@@ -42,6 +47,8 @@ class FormatRow:
     prompt_version: str
     content: dict[str, Any]
     model: str
+    faithfulness: float | None = None
+    flagged: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,7 +105,11 @@ class DbCache:
             await session.execute(
                 insert(LLMCacheEntry)
                 .values(
-                    key=key, endpoint=value.endpoint, model=value.model, response=value.response
+                    key=key,
+                    endpoint=value.endpoint,
+                    model=value.model,
+                    response=value.response,
+                    owner_id=cache_owner.get(),
                 )
                 .on_conflict_do_nothing(index_elements=["key"])
             )
@@ -129,13 +140,13 @@ class MemoryCache:
             "formats": self.formats,
             "responses": {k: asdict(v) for k, v in self.responses.items()},
         }
-        path.write_bytes(orjson.dumps(data))
+        path.write_text(json.dumps(data), encoding="utf-8")
 
     @classmethod
     def load(cls, path: Path) -> "MemoryCache":
         cache = cls()
         if path.exists():
-            data = orjson.loads(path.read_bytes())
+            data = json.loads(path.read_bytes())
             cache.formats = data.get("formats", {})
             cache.responses = {k: CachedResponse(**v) for k, v in data.get("responses", {}).items()}
         return cache

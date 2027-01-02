@@ -6,7 +6,7 @@ generated section (spec section 9, faithfulness).
 
 import hashlib
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from content_service.pipeline.pdf import Page
 
@@ -196,3 +196,42 @@ def _split_long(text: str) -> list[str]:
     if current:
         out.append(" ".join(current))
     return out
+
+
+_LEADER = re.compile(r"(?:\.\s?){5,}")
+
+
+def _is_contents_page(text: str) -> bool:
+    """Tables of contents and indexes: a good part of the text is dot leaders."""
+    return sum(len(m) for m in _LEADER.findall(text)) > 0.2 * len(text)
+
+
+def lesson_chunks(blocks: list[Block]) -> list[ChunkData]:
+    """The chunks worth teaching: no contents pages, nothing far over the size limit.
+
+    Kept apart from ``build_chunks``, whose hashes identify the labelled training passages.
+    """
+    out: list[ChunkData] = []
+    for chunk in build_chunks(blocks):
+        if _is_contents_page(chunk.text):
+            continue
+        for text in (
+            _split_words(chunk.text) if chunk.token_estimate > 2 * MAX_TOKENS else [chunk.text]
+        ):
+            out.append(
+                replace(
+                    chunk,
+                    ord=len(out),
+                    text=text,
+                    token_estimate=estimate_tokens(text),
+                    chunk_hash=chunk_hash(text),
+                )
+            )
+    return out or build_chunks(blocks)
+
+
+def _split_words(text: str) -> list[str]:
+    """Text without sentences (lists, tables) is cut between words."""
+    words = text.split()
+    step = max(1, len(words) * TARGET_TOKENS // max(1, estimate_tokens(text)))
+    return [" ".join(words[i : i + step]) for i in range(0, len(words), step)]

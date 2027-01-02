@@ -15,6 +15,8 @@ COPY libs/prizma-common/pyproject.toml libs/prizma-common/
 COPY services/core/pyproject.toml services/core/
 COPY services/content/pyproject.toml services/content/
 COPY services/inference/pyproject.toml services/inference/
+COPY ml/pyproject.toml ml/
+COPY infra/mlflow/pyproject.toml infra/mlflow/
 RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --frozen --no-dev --no-install-workspace --package content-service
 # 2) Our code, installed non-editable so the runtime stage needs only the venv.
@@ -27,6 +29,9 @@ FROM python:3.11-slim AS runtime
 ENV PATH=/app/.venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1
+# Reads scanned pages; English only, its data comes with the package.
+RUN apt-get update && apt-get install -y --no-install-recommends tesseract-ocr \
+    && rm -rf /var/lib/apt/lists/*
 RUN useradd --system --uid 10001 --no-create-home app
 COPY --from=builder /app/.venv /app/.venv
 WORKDIR /app

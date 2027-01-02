@@ -1,12 +1,15 @@
 [project]
 name = "inference-service"
 version = "0.1.0"
-description = "Prizma inference-service (week 1 stub: /health and /metrics only)."
+description = "Prizma inference-service (int8 ONNX models behind an API key)."
 requires-python = ">=3.11,<3.12"
 dependencies = [
     "prizma-common",
     "fastapi>=0.115",
     "uvicorn>=0.32",
+    "numpy>=2",
+    "onnxruntime>=1.20",
+    "tokenizers>=1.0",
 ]
 
 [tool.uv.sources]

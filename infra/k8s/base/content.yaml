@@ -1,0 +1,97 @@
+apiVersion: v1
+kind: Service
+metadata: { name: content }
+spec:
+  selector: { app: content }
+  ports: [{ port: 8000 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: content }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: content } }
+  template:
+    metadata: { labels: { app: content } }
+    spec:
+      enableServiceLinks: false  # CORE_PORT and the like would reach the settings
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: content
+          image: prizma/content:dev
+          env: [{ name: SERVICE_NAME, value: content }]
+          envFrom:
+            - configMapRef: { name: common }
+            - secretRef: { name: content }
+          ports: [{ containerPort: 8000 }]
+          startupProbe: { httpGet: &health { path: /health, port: 8000 }, periodSeconds: 3, failureThreshold: 40 }
+          readinessProbe: { httpGet: *health, periodSeconds: 5, timeoutSeconds: 3 }
+          livenessProbe: { httpGet: *health, periodSeconds: 15, timeoutSeconds: 3, failureThreshold: 4 }
+          resources:
+            requests: { cpu: 50m, memory: 112Mi }
+            limits: { memory: 192Mi }
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: content-worker }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: content-worker } }
+  template:
+    metadata: { labels: { app: content-worker } }
+    spec:
+      enableServiceLinks: false  # CORE_PORT and the like would reach the settings
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      containers:
+        - name: worker
+          image: prizma/content:dev
+          command: [python, -m, content_service.worker]
+          env:
+            - { name: SERVICE_NAME, value: content-worker }
+            - { name: WORKER_METRICS_PORT, value: "9100" }
+          envFrom:
+            - configMapRef: { name: common }
+            - configMapRef: { name: llm }
+            - secretRef: { name: content-worker }
+          ports: [{ containerPort: 9100 }]
+          # The worker touches this file every 10 s; stale for 60 s means it is stuck.
+          livenessProbe:
+            exec:
+              command:
+                - python
+                - -c
+                - import os,sys,time; sys.exit(time.time() - os.path.getmtime('/tmp/worker-heartbeat') > 60)
+            initialDelaySeconds: 30
+            periodSeconds: 20
+            timeoutSeconds: 5
+          resources:
+            requests: { cpu: 100m, memory: 160Mi }
+            limits: { memory: 512Mi }  # OCR: four pages at once
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts:
+            - { name: tmp, mountPath: /tmp }
+      volumes:
+        - { name: tmp, emptyDir: {} }

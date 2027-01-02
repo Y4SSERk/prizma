@@ -1,3 +1,6 @@
+from dataclasses import replace
+from types import SimpleNamespace
+
 import httpx
 import pytest
 
@@ -11,6 +14,7 @@ from content_service.pipeline.generate import (
     build_generation_graph,
     build_sections,
     clean_format,
+    format_text,
     grounding,
     load_prompts,
     summarize,
@@ -26,11 +30,13 @@ def _sections(pdf):
     return build_sections(build_chunks(to_blocks(extract_pages(pdf, 80))))
 
 
-def test_prompts_cover_all_intelligences_with_two_examples():
+def test_prompts_cover_all_intelligences_with_a_full_example():
     assert set(PROMPTS.intelligences) == set(INTELLIGENCES)
     for cfg in PROMPTS.intelligences.values():
-        assert set(cfg["examples"]) == {"data", "information"}
+        assert cfg["examples"]
         for example in cfg["examples"].values():
+            # The model copies their length: a thin example gives thin lessons.
+            assert len(example["blocks"]) >= 3 and len(format_text(example).split()) >= 100
             assert {b["kind"] for b in example["blocks"]} <= set(cfg["blocks"])
     assert len(PROMPTS.version) == 12
     assert load_prompts().version == PROMPTS.version  # stable across loads
@@ -205,3 +211,46 @@ async def test_truncated_batches_are_split(sample_pdf, fake_llm):
     result = await gen.ensure_section(_sections(sample_pdf)[0], INTEL, ["data", "information"], [])
     assert result.generated == 6 and result.missing == []
     assert len(result.calls) == 2  # the 6 formats arrived in two halves
+
+
+def test_long_pdfs_get_longer_sections_not_more_calls():
+    def chunks(count: int) -> list[SimpleNamespace]:
+        return [
+            SimpleNamespace(
+                ord=i,
+                heading=f"Heading {i}",
+                text="text",
+                page_start=i,
+                page_end=i,
+                token_estimate=300,
+                chunk_hash=str(i),
+            )
+            for i in range(count)
+        ]
+
+    assert len(build_sections(chunks(6))) == 6  # short: one section per heading
+    long = build_sections(chunks(50))
+    assert len(long) <= 12
+    assert max(s.token_estimate for s in long) <= 1800
+    assert [o for s in long for o in s.chunk_ords] == list(range(50))  # nothing lost
+
+
+async def test_thin_formats_are_written_once_more(sample_pdf, fake_llm):
+    """A diagram of two boxes is valid, but nobody learns from it."""
+    fake_llm.thin = True
+    section = max(_sections(sample_pdf), key=lambda s: s.token_estimate)
+    chunks = [(o, " ".join([text] * 3)) for o, text in section.chunks]
+    section = replace(section, chunks=chunks)
+    gen = FormatGenerator(fake_llm.client(), MemoryCache())
+    result = await gen.ensure_section(section, INTEL, ["data"], [])
+    assert fake_llm.count("lesson_formats") == 2
+    # Still thin the second time: kept, because a short format beats none.
+    assert (result.generated, result.regenerated, result.missing) == (3, 3, [])
+
+
+async def test_short_sections_may_have_short_formats(sample_pdf, fake_llm):
+    fake_llm.thin = True
+    section = replace(_sections(sample_pdf)[0], chunks=[(0, "Plants turn light into glucose.")])
+    gen = FormatGenerator(fake_llm.client(), MemoryCache())
+    await gen.ensure_section(section, INTEL, ["data"], [])
+    assert fake_llm.count("lesson_formats") == 1

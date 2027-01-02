@@ -1,24 +1,25 @@
 """Lessons: the generated formats of a course, level by level (spec F09).
 
-Data + Information are queued at upload. Asking for a level that is not complete queues its
-generation (once) and returns what is ready so far with 202, so the client can show the first
-sections while the rest is generated. Knowledge and Wisdom unlock on mastery >= 0.85 from week 5;
-until then any owner may request them.
+Sections are written as they are read: the first three at upload, then the section asked for and
+the two after it. Asking for one that is missing queues it (once) and returns what is ready so far
+with 202; 200 means everything around the section asked for is ready. Every level can be read at any
+time, and is written when it is first opened; the quizzes stay closed until the levels before them
+are mastered (access.py).
 """
 
 import uuid
-from typing import Any
+from typing import Annotated, Any
 
-from fastapi import APIRouter, HTTPException, Response, status
+from fastapi import APIRouter, HTTPException, Query, Response, status
 from sqlalchemy import select
 
 from content_service import jobqueue
+from content_service.access import ReadableCourse
 from content_service.cache import format_key
 from content_service.db import SessionDep
-from content_service.models import AdaptedOutput, Course, CourseStatus, DikwLevel, Job, Section
+from content_service.models import AdaptedOutput, CourseStatus, DikwLevel, Job, Section
 from content_service.pipeline.generate import LEVELS, PROMPTS
-from content_service.processing import GENERATE_KIND
-from content_service.routers.courses import owned_course
+from content_service.processing import GENERATE_KIND, READ_AHEAD, generate_payload
 from content_service.schemas import (
     FormatOut,
     LessonOverview,
@@ -27,7 +28,6 @@ from content_service.schemas import (
     SectionLevelOut,
     SectionRef,
 )
-from prizma_common.auth import CurrentPrincipal
 
 router = APIRouter(prefix="/lessons", tags=["lessons"])
 
@@ -47,7 +47,7 @@ async def _formats(
 ) -> dict[tuple[int, str, str], dict[str, Any]]:
     """(section ord, intelligence, level) -> cached content, for the current prompt version."""
     wanted = {
-        format_key(s.text_hash, i, lv, PROMPTS.version): (s.ord, i, lv)
+        format_key(s.cache_hash, i, lv, PROMPTS.version): (s, i, lv)
         for s in sections
         for i in intelligences
         for lv in levels
@@ -55,24 +55,51 @@ async def _formats(
     if not wanted:
         return {}
     rows = await session.execute(
-        select(AdaptedOutput.cache_key, AdaptedOutput.content).where(
-            AdaptedOutput.cache_key.in_(list(wanted))
-        )
+        select(
+            AdaptedOutput.cache_key,
+            AdaptedOutput.content,
+            AdaptedOutput.faithfulness,
+            AdaptedOutput.flagged,
+        ).where(AdaptedOutput.cache_key.in_(list(wanted)))
     )
-    return {wanted[key]: content for key, content in rows}
+    formats = {}
+    for key, content, faithfulness, flagged in rows:
+        section, intelligence, level = wanted[key]
+        formats[section.ord, intelligence, level] = {
+            **content,
+            "source_chunks": _own_chunks(content, section),
+            "faithfulness": faithfulness,
+            "flagged": flagged,
+        }
+    return formats
 
 
-async def _active_job(session, course_id: uuid.UUID, level: str) -> Job | None:
-    return await session.scalar(
-        select(Job)
-        .where(
-            Job.kind == GENERATE_KIND,
-            Job.status.in_(ACTIVE),
-            Job.payload.contains({"course_id": str(course_id), "levels": [level]}),
+def _own_chunks(content: dict[str, Any], section: Section) -> list[int]:
+    """A cached format may come from another course, where the same text had other chunk numbers:
+    positions within the section are what the two have in common."""
+    ords = section.chunk_ords
+    if "source_index" in content:
+        return [ords[i] for i in content["source_index"] if i < len(ords)] or list(ords)
+    return [o for o in content["source_chunks"] if o in ords] or list(ords)
+
+
+async def _active_jobs(session, course_id: uuid.UUID, level: str) -> list[Job]:
+    return list(
+        await session.scalars(
+            select(Job)
+            .where(
+                Job.kind == GENERATE_KIND,
+                Job.status.in_(ACTIVE),
+                Job.payload.contains({"course_id": str(course_id), "levels": [level]}),
+            )
+            .order_by(Job.created_at)
         )
-        .order_by(Job.created_at)
-        .limit(1)
     )
+
+
+def _covers(job: Job, ord_: int) -> bool:
+    sections = job.payload.get("sections")
+    return sections is None or ord_ in sections
 
 
 def _ready(sections, intelligences, level, formats) -> int:
@@ -80,20 +107,18 @@ def _ready(sections, intelligences, level, formats) -> int:
 
 
 @router.get("/{course_id}", response_model=LessonOverview)
-async def lesson_overview(
-    course_id: uuid.UUID, principal: CurrentPrincipal, session: SessionDep
-) -> LessonOverview:
-    course = await owned_course(course_id, principal, session)
+async def lesson_overview(course: ReadableCourse, session: SessionDep) -> LessonOverview:
+    course_id = course.id
     sections = await _sections(session, course_id)
     intel = list(course.top_intelligences)
     formats = await _formats(session, sections, intel, list(LEVELS))
     levels = {}
     for level in LEVELS:
-        job = await _active_job(session, course_id, level)
+        jobs = await _active_jobs(session, course_id, level)
         levels[level] = LevelProgress(
             ready_sections=_ready(sections, intel, level, formats),
             total_sections=len(sections),
-            job_id=job.id if job else None,
+            job_id=jobs[0].id if jobs else None,
         )
     return LessonOverview(
         course_id=course.id,
@@ -111,13 +136,13 @@ async def lesson_overview(
     responses={202: {"model": LevelOut, "description": "Partial: generation in progress"}},
 )
 async def lesson_level(
-    course_id: uuid.UUID,
     level: DikwLevel,
-    principal: CurrentPrincipal,
+    course: ReadableCourse,
     session: SessionDep,
     response: Response,
+    section: Annotated[int, Query(ge=0, description="the section being read")] = 0,
 ) -> LevelOut:
-    course: Course = await owned_course(course_id, principal, session)
+    course_id = course.id
     if course.status == CourseStatus.FAILED:
         raise HTTPException(status.HTTP_409_CONFLICT, "Course processing failed")
     intel = list(course.top_intelligences)
@@ -125,24 +150,21 @@ async def lesson_level(
     formats = await _formats(session, sections, intel, [level.value])
     ready = _ready(sections, intel, level.value, formats)
 
-    job_id = None
+    jobs: list[Job] = []
     if course.status != CourseStatus.READY:
         state = "pending"  # the analysis job queues Data + Information when it finishes
     elif ready == len(sections):
         state = "complete"
     else:
-        state = "generating"
-        job = await _active_job(session, course_id, level.value)
-        if job is None:
-            job = jobqueue.enqueue(
-                session,
-                GENERATE_KIND,
-                course.owner_id,
-                {"course_id": str(course_id), "levels": [level.value]},
-            )
+        near = [s for s in sections if section <= s.ord <= section + READ_AHEAD]
+        missing = [s.ord for s in near if not _ready([s], intel, level.value, formats)]
+        state = "generating" if missing else "ready"
+        jobs = await _active_jobs(session, course_id, level.value) if missing else []
+        if new := [o for o in missing if not any(_covers(j, o) for j in jobs)]:
+            payload = generate_payload(course_id, [level.value], new, section)
+            jobs.append(jobqueue.enqueue(session, GENERATE_KIND, course.owner_id, payload))
             await session.commit()
-        job_id = job.id
-    if state != "complete":
+    if state in ("pending", "generating"):
         response.status_code = status.HTTP_202_ACCEPTED
 
     return LevelOut(
@@ -152,7 +174,7 @@ async def lesson_level(
         intelligences=intel,
         ready_sections=ready,
         total_sections=len(sections),
-        job_id=job_id,
+        job_ids=[j.id for j in jobs],
         sections=[
             SectionLevelOut(
                 ord=s.ord,

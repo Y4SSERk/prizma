@@ -15,6 +15,7 @@ class CourseOut(BaseModel):
     model_config = ConfigDict(from_attributes=True)
 
     id: uuid.UUID
+    class_id: uuid.UUID | None
     title: str
     status: str
     page_count: int | None
@@ -75,6 +76,9 @@ class FormatOut(BaseModel):
     title: str
     blocks: list[dict[str, Any]]
     source_chunks: list[int]
+    # Share of factual sentences the section supports; null when unchecked or not factual.
+    faithfulness: float | None = None
+    flagged: bool = False  # too many unsupported sentences: show a warning
 
 
 class SectionRef(BaseModel):
@@ -106,11 +110,51 @@ class LessonOverview(BaseModel):
 class LevelOut(BaseModel):
     course_id: uuid.UUID
     level: str
-    # complete: every section has its formats; generating: a job is filling the rest;
-    # pending: the course is still being analysed.
+    # complete: every section has its formats; ready: the section asked for and the next two have;
+    # generating: a job is writing some of those; pending: the course is still being analysed.
     status: str
     intelligences: list[str]
     ready_sections: int
     total_sections: int
-    job_id: uuid.UUID | None
+    job_ids: list[uuid.UUID]  # writing sections around the one asked for
     sections: list[SectionLevelOut]
+
+
+class QuestionOut(BaseModel):
+    """Never holds the right answer: only core-service gets it, to grade."""
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: uuid.UUID
+    concept_id: uuid.UUID
+    concept: str
+    stem: str
+    options: list[str]
+
+
+class QuizOut(BaseModel):
+    # ready; generating: poll again; failed: generation gave up, asking again later retries it.
+    status: str
+    course_id: uuid.UUID
+    level: str
+    quiz_id: uuid.UUID | None = None
+    job_id: uuid.UUID | None = None
+    questions: list[QuestionOut] = []
+
+
+class QuestionKey(BaseModel):
+    id: uuid.UUID
+    concept_id: uuid.UUID
+    concept: str
+    correct: int
+    explanation: str
+    page: int
+
+
+class QuizKey(BaseModel):
+    id: uuid.UUID
+    course_id: uuid.UUID
+    owner_id: uuid.UUID
+    class_id: uuid.UUID | None
+    level: str
+    questions: list[QuestionKey]

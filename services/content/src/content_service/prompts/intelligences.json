@@ -10,46 +10,29 @@
    "analogy"
   ],
   "examples": {
-   "data": {
-    "title": "Water cycle: key words",
+   "information": {
+    "title": "Why the same water keeps coming back",
     "blocks": [
      {
-      "kind": "bullets",
+      "kind": "paragraph",
       "heading": "",
+      "text": "The Sun does the lifting. It heats oceans and lakes, and liquid water evaporates: it turns into an invisible gas called water vapour. High up, the vapour cools and condenses, which means it gathers into the tiny droplets we see as clouds.",
+      "items": []
+     },
+     {
+      "kind": "bullets",
+      "heading": "The words that matter",
       "text": "",
       "items": [
-       "Evaporation: liquid water turns into water vapour when heated by the sun.",
-       "Condensation: vapour cools into tiny droplets that form clouds.",
-       "Precipitation: rain or snow falling back to the ground.",
-       "Collection: water gathering in rivers, lakes and groundwater."
+       "Evaporation: liquid water becomes vapour when the Sun heats it.",
+       "Condensation: vapour cools into droplets and forms clouds.",
+       "Precipitation: rain or snow brings the water back to the ground."
       ]
      },
      {
       "kind": "paragraph",
       "heading": "",
-      "text": "About 97 percent of Earth's water is in the oceans.",
-      "items": []
-     }
-    ],
-    "source_chunks": [
-     1,
-     2,
-     3
-    ]
-   },
-   "information": {
-    "title": "How water keeps moving",
-    "blocks": [
-     {
-      "kind": "paragraph",
-      "heading": "",
-      "text": "Heat from the sun turns ocean and lake water into vapour. As the vapour rises it cools, so it condenses into the droplets that make clouds.",
-      "items": []
-     },
-     {
-      "kind": "paragraph",
-      "heading": "",
-      "text": "When rain or snow falls, the water collects in rivers, lakes and the ground, and flows back to the sea, where the cycle starts again.",
+      "text": "The fallen water collects in rivers, lakes and groundwater, then flows back to the sea, where the loop starts again.",
       "items": []
      },
      {
@@ -57,7 +40,7 @@
       "heading": "",
       "text": "",
       "items": [
-       "Why does vapour turn back into droplets as it rises?"
+       "In your own words, what would stop first if the Sun gave less heat?"
       ]
      }
     ],
@@ -79,48 +62,30 @@
    "question"
   ],
   "examples": {
-   "data": {
-    "title": "Water cycle in figures and terms",
-    "blocks": [
-     {
-      "kind": "table",
-      "heading": "",
-      "text": "",
-      "items": [
-       "Term | What happens",
-       "Evaporation | liquid becomes vapour",
-       "Condensation | vapour becomes droplets",
-       "Precipitation | water falls as rain or snow"
-      ]
-     },
-     {
-      "kind": "bullets",
-      "heading": "",
-      "text": "",
-      "items": [
-       "Oceans hold about 97 percent of Earth's water."
-      ]
-     }
-    ],
-    "source_chunks": [
-     1,
-     2,
-     3
-    ]
-   },
    "information": {
-    "title": "The cycle as a chain of causes",
+    "title": "Cause and effect in the water cycle",
     "blocks": [
      {
       "kind": "steps",
-      "heading": "",
+      "heading": "The chain, in order",
       "text": "",
       "items": [
-       "Sun heats water, so it evaporates.",
-       "Vapour rises, so it cools.",
-       "Cooling causes condensation into clouds.",
-       "Clouds release precipitation.",
-       "Water collects and flows back to the sea."
+       "The Sun heats oceans and lakes, so water evaporates into vapour.",
+       "The vapour rises and cools, so it condenses into droplets.",
+       "Droplets gather, so clouds form.",
+       "Rain or snow falls, so water returns to the ground.",
+       "Rivers and groundwater flow to the sea, so the cycle can restart."
+      ]
+     },
+     {
+      "kind": "table",
+      "heading": "What changes at each stage",
+      "text": "",
+      "items": [
+       "Stage | Before | After | Cause",
+       "Evaporation | liquid | vapour | heat",
+       "Condensation | vapour | droplets | cooling",
+       "Precipitation | droplets | rain or snow | falling from clouds"
       ]
      },
      {
@@ -128,7 +93,7 @@
       "heading": "",
       "text": "",
       "items": [
-       "If the vapour did not cool, which step would fail first?"
+       "About 97 percent of the water is in the oceans. What share is everywhere else?"
       ]
      }
     ],
@@ -142,7 +107,7 @@
  },
  "spatial": {
   "label": "Spatial (images, diagrams)",
-  "approach": "Visual structure. One Mermaid diagram that maps the idea, plus short captions that say where to look.",
+  "approach": "Visual structure. One Mermaid diagram of 6 to 12 nodes that maps the whole section, then captions that say how to read it, then a table or bullets for what the diagram cannot show.",
   "blocks": [
    "diagram",
    "table",
@@ -150,42 +115,31 @@
    "paragraph"
   ],
   "examples": {
-   "data": {
-    "title": "Water cycle map",
-    "blocks": [
-     {
-      "kind": "diagram",
-      "heading": "",
-      "text": "mindmap\n  root((\"Water cycle\"))\n    \"Evaporation\"\n    \"Condensation\"\n    \"Precipitation\"\n    \"Collection\"",
-      "items": []
-     },
-     {
-      "kind": "paragraph",
-      "heading": "",
-      "text": "Four stages surround one idea. Oceans hold about 97 percent of the water.",
-      "items": []
-     }
-    ],
-    "source_chunks": [
-     1,
-     2,
-     3
-    ]
-   },
    "information": {
-    "title": "Following the loop",
+    "title": "The loop on one page",
     "blocks": [
      {
       "kind": "diagram",
       "heading": "",
-      "text": "flowchart TD\n  A[\"Ocean water\"] -->|\"sun heats\"| B[\"Water vapour\"]\n  B -->|\"rises and cools\"| C[\"Clouds\"]\n  C -->|\"rain or snow\"| D[\"Rivers, lakes, ground\"]\n  D -->|\"flows back\"| A",
+      "text": "flowchart TD\n  A[\"Oceans and lakes\"] -->|\"Sun heats\"| B[\"Water vapour\"]\n  B -->|\"rises and cools\"| C[\"Droplets\"]\n  C -->|\"gather\"| D[\"Clouds\"]\n  D -->|\"rain or snow\"| E[\"Rivers, lakes, groundwater\"]\n  E -->|\"flows back\"| A",
       "items": []
      },
      {
       "kind": "paragraph",
-      "heading": "",
-      "text": "Read the arrows as causes: each label says what moves the water to the next box.",
+      "heading": "How to read it",
+      "text": "Start at the oceans and follow the arrows. Each label says what moves the water to the next box. The last arrow closes the loop, so no box is the end.",
       "items": []
+     },
+     {
+      "kind": "table",
+      "heading": "Where the water is at each step",
+      "text": "",
+      "items": [
+       "Place | Form | What happens next",
+       "Oceans and lakes | liquid | the Sun turns it into vapour",
+       "Sky | vapour, then droplets | clouds release rain or snow",
+       "Ground | liquid | it flows back to the sea"
+      ]
      }
     ],
     "source_chunks": [
@@ -205,49 +159,39 @@
    "bullets"
   ],
   "examples": {
-   "data": {
-    "title": "Act out the four words",
-    "blocks": [
-     {
-      "kind": "activity",
-      "heading": "You need: some space to move",
-      "text": "",
-      "items": [
-       "Crouch low: you are water in the ocean.",
-       "Rise slowly on tiptoe: evaporation.",
-       "Hug your arms in tight: condensation into a cloud.",
-       "Wiggle your fingers down: precipitation.",
-       "Walk back to your start: collection."
-      ]
-     }
-    ],
-    "source_chunks": [
-     1,
-     2,
-     3
-    ]
-   },
    "information": {
-    "title": "A cycle in a bowl",
+    "title": "Make a water cycle in a bowl",
     "blocks": [
      {
       "kind": "activity",
-      "heading": "You need: a bowl of warm water, cling film, an ice cube",
+      "heading": "You need: a bowl, warm water, cling film, ice cubes",
       "text": "",
       "items": [
-       "Cover the bowl with cling film.",
-       "Put the ice cube on top.",
-       "Wait ten minutes and watch the film."
+       "Pour a little warm water into the bowl: this is your ocean.",
+       "Cover it with cling film and place the ice on top: this is the cold sky.",
+       "Wait five minutes and touch the underside of the film.",
+       "Tap the film and watch the drops fall back."
       ]
      },
      {
       "kind": "bullets",
-      "heading": "",
+      "heading": "What you just did",
       "text": "",
       "items": [
-       "Droplets under the film show condensation.",
-       "Drops falling back show precipitation.",
-       "The warm water plays the sun-heated ocean."
+       "The water that left the bowl evaporated into vapour.",
+       "The cold film made the vapour condense, as cool air does when clouds form.",
+       "The falling drops are your precipitation, and the bowl collects them again."
+      ]
+     },
+     {
+      "kind": "steps",
+      "heading": "Now with your body",
+      "text": "",
+      "items": [
+       "Crouch: you are liquid water in the sea.",
+       "Rise slowly: the Sun heats you into vapour.",
+       "Huddle your arms: you condense into a cloud.",
+       "Drop back down: you fall as rain."
       ]
      }
     ],
@@ -268,44 +212,30 @@
    "bullets"
   ],
   "examples": {
-   "data": {
-    "title": "Four-beat water chant",
+   "information": {
+    "title": "The water cycle chant",
     "blocks": [
      {
       "kind": "mnemonic",
       "heading": "",
-      "text": "Up it goes (evaporate),\nCool it slows (condensate),\nDown it flows (precipitate),\nHome it goes (collect and wait).",
+      "text": "Sun on the sea, up I rise,\nVapour climbing through the skies.\nCool and close, a cloud I form,\nDown as rain or snow from the storm.\nRiver, lake and ground I roam,\nFlowing till the sea is home.",
       "items": []
      },
      {
       "kind": "bullets",
-      "heading": "",
+      "heading": "What each line hides",
       "text": "",
       "items": [
-       "Each line is one stage, in order.",
-       "Clap on every bracket word."
+       "Lines 1 and 2: heat makes water evaporate into vapour.",
+       "Line 3: vapour cools and condenses into the droplets of a cloud.",
+       "Line 4: precipitation, as rain or snow.",
+       "Lines 5 and 6: water collects, then flows back to the sea."
       ]
-     }
-    ],
-    "source_chunks": [
-     1,
-     2,
-     3
-    ]
-   },
-   "information": {
-    "title": "Why the beat repeats",
-    "blocks": [
-     {
-      "kind": "mnemonic",
-      "heading": "",
-      "text": "Sun makes it rise, the cold makes it cloud,\nClouds let it fall, the rivers run loud,\nBack to the sea, and round it goes,\nThe beat never stops, just like the flow.",
-      "items": []
      },
      {
       "kind": "paragraph",
-      "heading": "",
-      "text": "The song loops because the water does: what falls collects and flows back to the sea, ready to rise again.",
+      "heading": "How to practise",
+      "text": "Clap on every second beat and say it twice. Then stop after each line and name the stage before you go on.",
       "items": []
      }
     ],
@@ -326,56 +256,38 @@
    "activity"
   ],
   "examples": {
-   "data": {
-    "title": "Quiz your partner",
+   "information": {
+    "title": "Two friends and a rain cloud",
     "blocks": [
      {
       "kind": "dialogue",
       "heading": "",
       "text": "",
       "items": [
-       "Sam: What do we call water turning into vapour?",
-       "Lea: Evaporation. And vapour turning into droplets?",
-       "Sam: Condensation. Where is most of the water?",
-       "Lea: In the oceans, about 97 percent."
+       "Maya: Where does the rain come from?",
+       "Leo: From the sea. The Sun heats the water and it evaporates into vapour.",
+       "Maya: Then why don't I see it going up?",
+       "Leo: Vapour is a gas. You only see it once it cools and condenses into droplets, as a cloud.",
+       "Maya: So rain is the same water coming back?",
+       "Leo: Yes. It collects in rivers, lakes and groundwater, then flows to the sea again."
       ]
      },
      {
       "kind": "activity",
-      "heading": "In pairs",
+      "heading": "In a pair",
       "text": "",
       "items": [
-       "Take turns asking for one stage each.",
-       "Swap roles after four questions."
-      ]
-     }
-    ],
-    "source_chunks": [
-     1,
-     2,
-     3
-    ]
-   },
-   "information": {
-    "title": "Explain it to each other",
-    "blocks": [
-     {
-      "kind": "dialogue",
-      "heading": "",
-      "text": "",
-      "items": [
-       "Lea: Why do clouds form high up?",
-       "Sam: The vapour rises and cools, so it condenses.",
-       "Lea: And then the water just stays up there?",
-       "Sam: No, it falls as rain or snow and flows back to the sea."
+       "One of you explains evaporation, the other condensation.",
+       "Swap, and correct each other with the exact words.",
+       "Agree on one sentence that joins both."
       ]
      },
      {
       "kind": "question",
-      "heading": "",
+      "heading": "To settle together",
       "text": "",
       "items": [
-       "Together: which stage needs the sun, and which needs cooling?"
+       "Which step depends on heat, and which one on cooling?"
       ]
      }
     ],
@@ -396,49 +308,33 @@
    "bullets"
   ],
   "examples": {
-   "data": {
-    "title": "Check yourself",
-    "blocks": [
-     {
-      "kind": "bullets",
-      "heading": "",
-      "text": "",
-      "items": [
-       "I can name the four stages: evaporation, condensation, precipitation, collection.",
-       "I know where most of Earth's water is."
-      ]
-     },
-     {
-      "kind": "question",
-      "heading": "",
-      "text": "",
-      "items": [
-       "Which of the four words would you forget first?"
-      ]
-     }
-    ],
-    "source_chunks": [
-     1,
-     2,
-     3
-    ]
-   },
    "information": {
-    "title": "Your own water cycle",
+    "title": "Your own glass of water",
     "blocks": [
      {
       "kind": "paragraph",
       "heading": "",
-      "text": "Think of a hot day after rain: the puddles shrink because the sun turns them into vapour.",
+      "text": "The water you drink is on a journey. The Sun once lifted it from an ocean or a lake as vapour. It cooled into the droplets of a cloud and fell as rain or snow. Then it collected in a river, a lake or the ground.",
       "items": []
      },
      {
       "kind": "question",
-      "heading": "",
+      "heading": "Explain it to yourself",
       "text": "",
       "items": [
-       "Where have you seen condensation yourself?",
-       "Explain the cycle in one sentence, in your own words."
+       "Which step could you explain to someone now, without looking?",
+       "Which step is still a word to you and not yet a picture?",
+       "Where have you seen vapour turn into droplets at home?"
+      ]
+     },
+     {
+      "kind": "bullets",
+      "heading": "Check yourself",
+      "text": "",
+      "items": [
+       "I can say what the Sun does in the cycle.",
+       "I can say why clouds form when vapour cools.",
+       "I can say where the water goes after it falls."
       ]
      }
     ],
@@ -459,45 +355,35 @@
    "paragraph"
   ],
   "examples": {
-   "data": {
-    "title": "Sorting the stages",
+   "information": {
+    "title": "Sorting water by where it lives",
     "blocks": [
      {
       "kind": "table",
-      "heading": "",
+      "heading": "Three homes of water",
       "text": "",
       "items": [
-       "Stage | Water is | Where",
-       "Evaporation | becoming vapour | ocean and lake surface",
-       "Condensation | forming droplets | clouds",
-       "Precipitation | falling | from clouds to ground",
-       "Collection | gathering | rivers, lakes, groundwater"
+       "Home | Form | How it gets there",
+       "Oceans and lakes | liquid | rivers and groundwater flow in",
+       "Air | vapour and droplets | the Sun evaporates it",
+       "Ground | liquid, or snow | it falls as precipitation"
       ]
-     }
-    ],
-    "source_chunks": [
-     1,
-     2,
-     3
-    ]
-   },
-   "information": {
-    "title": "Reading the pattern outdoors",
-    "blocks": [
+     },
      {
       "kind": "bullets",
-      "heading": "",
+      "heading": "Patterns to notice",
       "text": "",
       "items": [
-       "Clouds are a sign that vapour has cooled.",
-       "Rain and snow are the same stage in two forms.",
-       "Rivers carry collected water back to the sea."
+       "Heat moves water up, as vapour.",
+       "Cooling gathers it into clouds.",
+       "Falling brings it down, as rain or snow.",
+       "About 97 percent of it is in the oceans at any time."
       ]
      },
      {
       "kind": "paragraph",
-      "heading": "",
-      "text": "The pattern is a loop: every stage leads to the next, and the oceans hold most of the water at any time.",
+      "heading": "Where to look outside",
+      "text": "A shrinking puddle is evaporation at work. A cloud is water that has condensed. A stream is water on its way back to the sea.",
       "items": []
      }
     ],
@@ -518,45 +404,32 @@
    "bullets"
   ],
   "examples": {
-   "data": {
-    "title": "The water that returns",
-    "blocks": [
-     {
-      "kind": "paragraph",
-      "heading": "",
-      "text": "The same water moves through four stages again and again: evaporation, condensation, precipitation, collection.",
-      "items": []
-     },
-     {
-      "kind": "question",
-      "heading": "",
-      "text": "",
-      "items": [
-       "What does it mean that water is reused rather than made new?"
-      ]
-     }
-    ],
-    "source_chunks": [
-     1,
-     2,
-     3
-    ]
-   },
    "information": {
-    "title": "A loop that connects places",
+    "title": "Nothing is lost, only moved",
     "blocks": [
      {
       "kind": "paragraph",
       "heading": "",
-      "text": "Water that leaves an ocean as vapour can fall far away as rain, then flow back to the sea. The cycle links distant places through one shared supply.",
+      "text": "The water cycle has no beginning and no end. The Sun lifts water from the oceans, cold air gathers it into clouds, and rain or snow gives it back to the land. Then rivers and groundwater carry it home to the sea.",
       "items": []
      },
      {
-      "kind": "question",
-      "heading": "",
+      "kind": "bullets",
+      "heading": "What this tells us",
       "text": "",
       "items": [
-       "If most water sits in the oceans, why does the cycle matter so much on land?"
+       "Each stage exists only because of the one before it.",
+       "The water on land is passing through: about 97 percent is in the oceans.",
+       "The same water returns, in another form and another place."
+      ]
+     },
+     {
+      "kind": "question",
+      "heading": "To think about",
+      "text": "",
+      "items": [
+       "If water is always moving, what does it mean to call a river the same river?",
+       "What else in life stays the same by changing?"
       ]
      }
     ],

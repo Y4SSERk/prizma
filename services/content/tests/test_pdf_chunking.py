@@ -2,9 +2,11 @@ import pytest
 
 from content_service.pipeline.chunking import (
     MAX_TOKENS,
+    Block,
     build_chunks,
     chunk_hash,
     is_heading,
+    lesson_chunks,
     to_blocks,
 )
 from content_service.pipeline.pdf import PdfRejected, extract_pages, looks_like_pdf
@@ -33,7 +35,7 @@ def test_rejects_too_many_pages(pdf_factory):
 
 
 def test_rejects_pdf_without_text_layer(pdf_factory):
-    with pytest.raises(PdfRejected, match="no text layer"):
+    with pytest.raises(PdfRejected, match="no readable text"):
         extract_pages(pdf_factory([[""], [""], [""]]), max_pages=80)
 
 
@@ -110,3 +112,21 @@ def test_long_sections_split_under_max(pdf_factory):
 def test_chunk_hash_ignores_case_and_spacing():
     assert chunk_hash("The  Calvin\ncycle") == chunk_hash("the calvin cycle")
     assert chunk_hash("a") != chunk_hash("b")
+
+
+def test_lessons_skip_contents_pages_and_cut_oversized_chunks():
+    contents = " ".join(f"Chapter {i} {'.' * 60} {i}" for i in range(40))
+    wall = " ".join(f"word{i}" for i in range(4000))  # a table: no sentence to cut at
+    prose = "Evaporation turns liquid water into vapour when the sun heats the sea. " * 12
+    blocks = [Block("paragraph", t, page) for page, t in enumerate((contents, prose, wall), 1)]
+    chunks = lesson_chunks(blocks)
+    assert not any("....." in c.text for c in chunks)
+    assert max(c.token_estimate for c in chunks) < 600
+    assert [c.ord for c in chunks] == list(range(len(chunks)))
+    joined = " ".join(c.text for c in chunks)
+    assert all(f"word{i}" in joined for i in (0, 1999, 3999))
+
+
+def test_a_pdf_of_contents_only_still_gives_chunks():
+    contents = " ".join(f"Chapter {i} {'.' * 60} {i}" for i in range(40))
+    assert lesson_chunks([Block("paragraph", contents, 1)])

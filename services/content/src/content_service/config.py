@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import Field
+from pydantic import Field, SecretStr
 
 from prizma_common.settings import PrizmaSettings
 
@@ -40,6 +40,20 @@ class ContentSettings(PrizmaSettings):
     # Format generation (week 3).
     generation_concurrency: int = 2  # sections generated at once (free tiers are rate-limited)
     generation_max_wait_seconds: float = 65.0  # wait this long for a rate window, then defer
+    # inference-service: embeddings, DIKW tags, NLI. Empty URL or key: lessons without them.
+    inference_url: str = ""
+    content_inference_api_key: SecretStr = SecretStr("")
+    inference_timeout_seconds: float = 60.0  # batches of 32 on a laptop CPU, worker only
+
+    # core-service: whose API keys may call /internal, and the caller's classes, profile, progress.
+    core_url: str = "http://core:8000"
+    content_core_api_key: SecretStr = SecretStr("")
+    api_key_refresh_seconds: float = 60.0
+    api_key_max_stale_seconds: float = 900.0
+
+    worker_concurrency: int = 2  # a quiz must not wait behind a long lesson
+    worker_metrics_port: int = 0  # Prometheus port of the worker; 0 disables it
+
     max_courses_per_day: int = 5  # per user; protects the free daily token budget
 
 

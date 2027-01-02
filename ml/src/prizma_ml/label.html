@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width">
+<title>Prizma: label chunks</title>
+<style>
+  :root { color-scheme: light dark; font: 17px/1.6 system-ui, sans-serif; }
+  body { max-width: 46rem; margin: 0 auto; padding: 1.5rem 1rem 11rem; }
+  progress { width: 100%; }
+  .meta { display: flex; justify-content: space-between; gap: 1rem; opacity: .75; font-size: .85rem; }
+  #text { white-space: pre-wrap; }
+  footer { position: fixed; inset: auto 0 0; background: Canvas; border-top: 1px solid GrayText; padding: .8rem 1rem; }
+  footer > div { max-width: 46rem; margin: 0 auto; }
+  .row { display: grid; grid-template-columns: repeat(4, 1fr); gap: .5rem; }
+  button { font: inherit; padding: .5rem; cursor: pointer; border: 2px solid GrayText; border-radius: 8px; background: transparent; color: inherit; }
+  button small { display: block; font-size: .72rem; opacity: .75; }
+  button.suggested { border-style: dashed; border-color: Highlight; }
+  button.chosen { background: Highlight; color: HighlightText; }
+  .nav { display: flex; gap: .5rem; margin-top: .5rem; font-size: .8rem; align-items: center; }
+  .nav button { padding: .2rem .7rem; border-width: 1px; }
+  #error { color: #d33; }
+</style>
+<progress id="bar" value="0" max="1"></progress>
+<div class="meta"><span id="count"></span><span id="mode"></span><span id="pdf"></span></div>
+<h2 id="heading"></h2>
+<p id="text">Loading…</p>
+<footer><div>
+  <div class="row" id="levels"></div>
+  <div class="nav">
+    <button id="prev">← Back</button><button id="skip">0 Skip</button><button id="next">Next →</button>
+    <span id="hint">Enter accepts the suggestion</span><span id="error" role="alert"></span>
+  </div>
+</div></footer>
+<script>
+const LEVELS = [["data", "isolated facts"], ["information", "connects, explains"],
+                ["knowledge", "how to use it"], ["wisdom", "judges, weighs"]];
+const $ = id => document.getElementById(id);
+let items = [], at = 0, busy = false;
+LEVELS.forEach(([name, what], i) => {
+  const b = document.createElement("button");
+  b.id = name; b.append(`${i + 1} ${name}`);
+  const s = document.createElement("small"); s.textContent = what; b.append(s);
+  b.onclick = () => answer(name); $("levels").append(b);
+});
+function show() {
+  const it = items[at], done = items.filter(i => i.label).length;
+  $("bar").value = done / items.length;
+  $("count").textContent = `${at + 1} of ${items.length} · ${done} done`;
+  $("mode").textContent = it.blind ? "Blind: no suggestion shown" : it.suggested ? `Suggested: ${it.suggested}` : "No suggestion";
+  $("pdf").textContent = it.pdf;
+  $("heading").textContent = it.heading || ""; $("text").textContent = it.text;
+  for (const [name] of LEVELS) {
+    $(name).classList.toggle("suggested", it.suggested === name);
+    $(name).classList.toggle("chosen", it.label === name);
+  }
+  $("skip").classList.toggle("chosen", it.label === "skip");
+  $("hint").hidden = !it.suggested; scrollTo(0, 0);
+}
+async function answer(label) {
+  if (busy) return; busy = true;
+  try {
+    const r = await fetch("/", {method: "POST", body: JSON.stringify({id: items[at].id, label})});
+    if (!r.ok) throw new Error();
+    items[at].label = label; $("error").textContent = "";
+    const next = items.findIndex((i, n) => n > at && !i.label);
+    at = next >= 0 ? next : Math.max(items.findIndex(i => !i.label), 0);
+    if (items.every(i => i.label)) $("error").textContent = "All done. You can close this page.";
+    show();
+  } catch { $("error").textContent = "Not saved. Is the tool still running?"; }
+  busy = false;
+}
+const move = d => { at = Math.min(Math.max(at + d, 0), items.length - 1); show(); };
+$("prev").onclick = () => move(-1); $("next").onclick = () => move(1); $("skip").onclick = () => answer("skip");
+addEventListener("keydown", e => {
+  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  if (e.key >= "1" && e.key <= "4") answer(LEVELS[e.key - 1][0]);
+  else if (e.key === "0") answer("skip");
+  else if (e.key === "Enter") { e.preventDefault(); if (items[at].suggested) answer(items[at].suggested); }
+  else if (e.key === "ArrowLeft") move(-1);
+  else if (e.key === "ArrowRight") move(1);
+});
+fetch("/state").then(r => r.json()).then(s => { items = s.items; at = Math.max(items.findIndex(i => !i.label), 0); show(); });
+</script>
+</html>

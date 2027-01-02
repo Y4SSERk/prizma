@@ -1,0 +1,151 @@
+schema: '2.0'
+stages:
+  prepare:
+    cmd: python -m prizma_ml.corpus prepare
+    deps:
+    - path: corpus
+      hash: md5
+      md5: 04e0c91dfe1194acecbd2a398286f0ca.dir
+      size: 70167884
+      nfiles: 17
+    - path: corpus.json
+      hash: md5
+      md5: 0b69b759a7fcc379494e656a4a41a596
+      size: 6581
+    - path: src/prizma_ml/corpus.py
+      hash: md5
+      md5: 4a3a4312ac60b55e7b1bb4f5bc4da9c1
+      size: 3601
+    - path: src/prizma_ml/schemas.py
+      hash: md5
+      md5: 55955930395033c79912328d0097cc62
+      size: 1738
+    params:
+      params.yaml:
+        sample:
+          chunks: 300
+          max_per_pdf: 32
+          min_tokens: 60
+        seed: 42
+    outs:
+    - path: build/chunks.jsonl
+      hash: md5
+      md5: 813c4085e0b36579939869eebd9a7f77
+      size: 524621
+  dataset:
+    cmd: python -m prizma_ml.dataset
+    deps:
+    - path: build/chunks.jsonl
+      hash: md5
+      md5: 813c4085e0b36579939869eebd9a7f77
+      size: 524621
+    - path: labels/dikw.csv
+      hash: md5
+      md5: bedec7d6a7d3387d7a8e7ee6d26e7983
+      size: 28246
+    - path: src/prizma_ml/dataset.py
+      hash: md5
+      md5: cc0d3fc3885a084a8085f0891c3249b4
+      size: 3268
+    - path: src/prizma_ml/schemas.py
+      hash: md5
+      md5: 55955930395033c79912328d0097cc62
+      size: 1738
+    params:
+      params.yaml:
+        seed: 42
+        split:
+          val: 0.15
+          test: 0.15
+    outs:
+    - path: build/dataset.jsonl
+      hash: md5
+      md5: 6cb578623712b1cc94f132d472a57265
+      size: 535126
+  train:
+    cmd: python -m prizma_ml.train
+    deps:
+    - path: build/dataset.jsonl
+      hash: md5
+      md5: 6cb578623712b1cc94f132d472a57265
+      size: 535126
+    - path: src/prizma_ml/evaluate.py
+      hash: md5
+      md5: 7201ba5d289b5fd4ff847ae876841dee
+      size: 2201
+    - path: src/prizma_ml/train.py
+      hash: md5
+      md5: f0d055589891ac02360c9f37c17d3bbd
+      size: 3238
+    params:
+      params.yaml:
+        seed: 42
+        train:
+          c_grid:
+          - 0.1
+          - 0.3
+          - 1.0
+          - 3.0
+          - 10.0
+    outs:
+    - path: build/bundle
+      hash: md5
+      md5: 557a72d9211b26c267d72482e15be6ed.dir
+      size: 8670
+      nfiles: 2
+    - path: metrics.json
+      hash: md5
+      md5: 70293068c7b5f13b4bb6e1b9971c1ada
+      size: 801
+  kt_dataset:
+    cmd: python -m prizma_ml.kt dataset
+    deps:
+    - path: ../libs/prizma-common/src/prizma_common/kt.py
+      hash: md5
+      md5: 7d65263a7554a5e14c513277d36a4ac3
+      size: 3117
+    - path: data/assistments2009.csv
+      hash: md5
+      md5: bc28426b321930254c31e2135c22e143
+      size: 64412812
+    - path: src/prizma_ml/kt.py
+      hash: md5
+      md5: 6e879c5e27aab2402a1e23b2ed425db6
+      size: 8385
+    params:
+      params.yaml:
+        seed: 42
+    outs:
+    - path: build/kt.npz
+      hash: md5
+      md5: e4f55b1669ddb7de914879b6cf7146f4
+      size: 2812024
+  kt_train:
+    cmd: python -m prizma_ml.kt train
+    deps:
+    - path: build/kt.npz
+      hash: md5
+      md5: e4f55b1669ddb7de914879b6cf7146f4
+      size: 2812024
+    - path: src/prizma_ml/kt.py
+      hash: md5
+      md5: 6e879c5e27aab2402a1e23b2ed425db6
+      size: 8385
+    params:
+      params.yaml:
+        kt:
+          max_trees: 600
+          learning_rate: 0.05
+          num_leaves: 31
+          min_child_samples: 200
+        seed: 42
+    outs:
+    - path: build/kt_bundle
+      hash: md5
+      md5: d219140db4a5fba0bc432101a7a2e474.dir
+      size: 423661
+      nfiles: 2
+    - path: metrics_kt.json
+      hash: md5
+      md5: 164c26fd22a17a101c72dfd742c100a8
+      size: 353

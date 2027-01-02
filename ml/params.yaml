@@ -1,0 +1,23 @@
+seed: 42
+sample:
+  chunks: 300
+  max_per_pdf: 32      # no single book dominates
+  min_tokens: 60       # shorter chunks carry too little to judge
+split:                 # grouped by PDF, so test texts come from books never seen in training
+  val: 0.15
+  test: 0.15
+train:
+  c_grid: [0.1, 0.3, 1.0, 3.0, 10.0]
+kt:
+  max_trees: 600
+  learning_rate: 0.05
+  num_leaves: 31
+  min_child_samples: 200
+gates:
+  min_gain_over_baseline: 0.02
+  max_p95_ms: 100
+monitoring:
+  min_rows: 90            # below this, PSI is mostly noise
+  min_labels: 50
+  max_psi: 0.2
+  max_metric_drop: 0.05

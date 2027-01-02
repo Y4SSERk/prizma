@@ -1,0 +1,72 @@
+apiVersion: v1
+kind: Service
+metadata: { name: core }
+spec:
+  selector: { app: core }
+  ports: [{ port: 8000 }]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata: { name: core }
+spec:
+  replicas: 1
+  selector: { matchLabels: { app: core } }
+  template:
+    metadata: { labels: { app: core } }
+    spec:
+      enableServiceLinks: false  # CORE_PORT and the like would reach the settings
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile: { type: RuntimeDefault }
+      initContainers:
+        - name: migrate
+          image: prizma/core:dev
+          command: [python, -m, core_service.migrate]
+          env: &env
+            - { name: SERVICE_NAME, value: core }
+            - { name: JWT_PRIVATE_KEY_PATH, value: /run/secrets/jwt/jwt_private.pem }
+            - { name: JWT_PUBLIC_KEY_PATH, value: /run/secrets/jwt/jwt_public.pem }
+          envFrom: &from
+            - configMapRef: { name: common }
+            - secretRef: { name: core }
+          resources: &memory
+            requests: { cpu: 50m, memory: 96Mi }
+            limits: { memory: 192Mi }
+          securityContext: &locked
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: { drop: [ALL] }
+          volumeMounts: &mounts
+            - { name: jwt, mountPath: /run/secrets/jwt, readOnly: true }
+            - { name: tmp, mountPath: /tmp }
+        - name: seed-api-keys
+          image: prizma/core:dev
+          command: [python, -m, core_service.cli, seed-api-keys]
+          env: *env
+          envFrom:
+            - configMapRef: { name: common }
+            - secretRef: { name: core }
+            - secretRef: { name: api-keys-seed }
+          resources: *memory
+          securityContext: *locked
+          volumeMounts: *mounts
+      containers:
+        - name: core
+          image: prizma/core:dev
+          env: *env
+          envFrom: *from
+          ports: [{ containerPort: 8000 }]
+          startupProbe: { httpGet: &health { path: /health, port: 8000 }, periodSeconds: 3, failureThreshold: 40 }
+          readinessProbe: { httpGet: *health, periodSeconds: 5, timeoutSeconds: 3 }
+          livenessProbe: { httpGet: *health, periodSeconds: 15, timeoutSeconds: 3, failureThreshold: 4 }
+          resources: *memory
+          securityContext: *locked
+          volumeMounts: *mounts
+      volumes:
+        - name: jwt
+          secret: { secretName: jwt, defaultMode: 0440 }
+        - { name: tmp, emptyDir: {} }

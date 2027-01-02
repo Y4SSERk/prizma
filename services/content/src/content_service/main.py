@@ -1,11 +1,15 @@
+import asyncio
+import contextlib
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
 
 from content_service.config import ContentSettings, get_settings
+from content_service.core_client import CoreClient
 from content_service.db import make_engine, make_sessionmaker
-from content_service.routers import courses, jobs, lessons, ops
+from content_service.routers import courses, jobs, lessons, ops, quizzes
+from prizma_common.apikeys import KeyStore
 from prizma_common.auth import JWKSKeyProvider, JWTVerifier
 from prizma_common.http import make_http_client
 from prizma_common.logging import configure_logging
@@ -30,9 +34,23 @@ def create_app(
                     settings.jwt_issuer,
                     settings.jwt_audience,
                 )
+            app.state.core = CoreClient(client, settings.core_url)
+            app.state.keys = KeyStore(
+                client,
+                settings.core_url,
+                settings.content_core_api_key.get_secret_value(),
+                settings.api_key_max_stale_seconds,
+            )
+            await app.state.keys.refresh()
+            keep_fresh = asyncio.create_task(
+                app.state.keys.keep_fresh(settings.api_key_refresh_seconds)
+            )
             try:
                 yield
             finally:
+                keep_fresh.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await keep_fresh
                 await engine.dispose()
 
     app = FastAPI(title="Prizma content-service", version="0.2.0", lifespan=lifespan)
@@ -40,6 +58,13 @@ def create_app(
     if verifier is not None:
         app.state.jwt_verifier = verifier
     instrument_app(app, settings.service_name)
-    for router in (ops.router, courses.router, lessons.router, jobs.router):
+    for router in (
+        ops.router,
+        courses.router,
+        lessons.router,
+        quizzes.router,
+        quizzes.internal_router,
+        jobs.router,
+    ):
         app.include_router(router)
     return app

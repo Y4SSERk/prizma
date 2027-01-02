@@ -1,6 +1,8 @@
 """content-service fixtures: real Postgres (content schema), RS256 tokens, generated PDFs."""
 
 import asyncio
+import hashlib
+import io
 import json
 import os
 import re
@@ -12,6 +14,7 @@ from typing import Any
 
 import httpx
 import jwt
+import pypdfium2 as pdfium
 import pytest
 from cryptography.hazmat.primitives.asymmetric import rsa
 from fastapi import FastAPI
@@ -20,10 +23,12 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.pool import NullPool
 
 from content_service.config import ContentSettings
+from content_service.core_client import CoreClient
 from content_service.db import get_session
 from content_service.main import create_app
 from content_service.migrate import upgrade
 from content_service.pipeline.llm import LLMClient, LLMEndpoint
+from prizma_common.apikeys import KeyStore
 from prizma_common.auth import JWTVerifier, StaticKeyProvider, jwk_thumbprint
 
 TEST_DATABASE_URL = os.environ.get(
@@ -86,6 +91,25 @@ def make_pdf(pages: list[list[str]]) -> bytes:
         xref,
     )
     return bytes(out)
+
+
+def make_scan(pdf: bytes, pages: set[int] | None = None) -> bytes:
+    """The same PDF with its pages (or those listed, from 0) turned into pictures."""
+    source, out = pdfium.PdfDocument(pdf), pdfium.PdfDocument.new()
+    for index in range(len(source)):
+        if pages is not None and index not in pages:
+            out.import_pages(source, [index])
+            continue
+        width, height = source[index].get_size()
+        image = pdfium.PdfImage.new(out)
+        image.set_bitmap(source[index].render(scale=200 / 72))
+        image.set_matrix(pdfium.PdfMatrix().scale(width, height))
+        page = out.new_page(width, height)
+        page.insert_obj(image)
+        page.gen_content()
+    buffer = io.BytesIO()
+    out.save(buffer)
+    return buffer.getvalue()
 
 
 SAMPLE_COURSE = [
@@ -236,10 +260,75 @@ def settings() -> ContentSettings:
     )
 
 
+class FakeCore:
+    """core-service as content-service sees it: classes, MI profiles, open levels, API keys."""
+
+    def __init__(self) -> None:
+        self.down = False
+        self.teachers: dict[str, str] = {}  # class id -> teacher
+        self.members: dict[str, set[str]] = {}
+        self.class_profiles: dict[str, list[float]] = {}
+        self.profiles: dict[str, list[float]] = {}
+        self.unlocked = {"data", "information"}
+        self.keys: dict[str, list[str]] = {}  # raw key -> scopes
+        self.calls: list[str] = []
+
+    def add_class(self, teacher: str, *students: str) -> str:
+        cid = str(uuid.uuid4())
+        self.teachers[cid], self.members[cid] = teacher, set(students)
+        return cid
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        path = request.url.path
+        self.calls.append(path)
+        if self.down:
+            raise httpx.ConnectError("refused")
+        if path == "/api-keys/active":
+            return httpx.Response(
+                200,
+                json=[
+                    {
+                        "name": raw,
+                        "key_hash": hashlib.sha256(raw.encode()).hexdigest(),
+                        "scopes": scopes,
+                        "expires_at": "2999-01-01T00:00:00+00:00",
+                    }
+                    for raw, scopes in self.keys.items()
+                ],
+            )
+        token = request.headers["authorization"].removeprefix("Bearer ")
+        sub = jwt.decode(token, options={"verify_signature": False})["sub"]
+        _, root, *rest = path.split("/")
+        if root == "classes":
+            cid = rest[0]
+            if sub != self.teachers.get(cid) and sub not in self.members.get(cid, ()):
+                return httpx.Response(404)
+            if len(rest) == 1:
+                return httpx.Response(200, json={"is_teacher": sub == self.teachers[cid]})
+            scores = self.class_profiles.get(cid)
+            return httpx.Response(200, json={"scores": scores}) if scores else httpx.Response(404)
+        if root == "mi-test":
+            scores = self.profiles.get(sub)
+            if scores is None:
+                return httpx.Response(404)
+            return httpx.Response(200, json={"scores": [{"score": s} for s in scores]})
+        levels = [
+            {"level": lv, "unlocked": lv in self.unlocked}
+            for lv in ("data", "information", "knowledge", "wisdom")
+        ]
+        return httpx.Response(200, json={"levels": levels})
+
+
+@pytest.fixture
+def core() -> FakeCore:
+    return FakeCore()
+
+
 @pytest.fixture
 def app(
     settings: ContentSettings,
     signing_key: rsa.RSAPrivateKey,
+    core: FakeCore,
     sessionmaker: async_sessionmaker[AsyncSession],
 ) -> FastAPI:
     kid = jwk_thumbprint(signing_key.public_key())
@@ -251,6 +340,9 @@ def app(
             yield s
 
     app.dependency_overrides[get_session] = override
+    http = httpx.AsyncClient(transport=httpx.MockTransport(core.handler))
+    app.state.core = CoreClient(http, "http://core.test")
+    app.state.keys = KeyStore(http, "http://core.test", "own-key")
     return app
 
 
@@ -315,6 +407,8 @@ class FakeLLM:
     def __init__(self) -> None:
         self.calls: list[str] = []
         self.format_response: httpx.Response | None = None  # e.g. a 429 to simulate quota
+        self.quiz_response: httpx.Response | None = None
+        self.thin = False  # write one short block per format
         self.drop: set[tuple[str, str]] = set()  # pairs the "model" forgets to return
 
     def client(self) -> LLMClient:
@@ -341,6 +435,10 @@ class FakeLLM:
         user = body["messages"][1]["content"]
         if name.startswith("course_concepts"):
             data = self._concepts(user)
+        elif name == "quiz":
+            if self.quiz_response is not None:
+                return self.quiz_response
+            data = self._quiz(user)
         else:
             if self.format_response is not None:
                 return self.format_response
@@ -352,6 +450,22 @@ class FakeLLM:
                 "usage": {"prompt_tokens": 900, "completion_tokens": 120},
             },
         )
+
+    @staticmethod
+    def _quiz(user: str) -> dict:
+        questions = []
+        for n, name in re.findall(r'<concept n="(\d+)" name="([^"]+)">', user):
+            for i in range(3):
+                questions.append(
+                    {
+                        "concept": int(n),
+                        "stem": f"Question {i} about {name}: which one is right?",
+                        "answer": f"right {name}",
+                        "distractors": [f"wrong {name} {k}" for k in "abc"],
+                        "explanation": f"The course says so about {name}.",
+                    }
+                )
+        return {"questions": questions}
 
     def _concepts(self, digest: str) -> dict:
         ids = {}
@@ -374,27 +488,32 @@ class FakeLLM:
 
         wanted = re.findall(r"\((\w+), (\w+)\)", user.split("(intelligence, level):")[1])
         chunks = [int(c) for c in re.findall(r"\[c(\d+)\]", user)]
-        text = re.search(r"\[c\d+\] ([^\[]{0,120})", user).group(1).strip()
+        source = re.search(r"\[c\d+\] ([^\[]{0,120})", user).group(1).strip()
+        text = source if self.thin else " ".join([source] * 5)
+
+        def block(kind: str) -> dict:
+            made = {"kind": kind, "heading": "", "text": "", "items": []}
+            if kind in ("paragraph", "mnemonic", "analogy"):
+                made["text"] = text
+            elif kind == "diagram":
+                made["text"] = 'flowchart TD\n  A["Light"] --> B["Glucose"]'
+            elif kind == "table":
+                made["items"] = ["Term | Meaning"] + [f"Row {i} | {source[:90]}" for i in range(5)]
+            else:
+                made["items"] = [text[:280]]
+            return made
+
         formats = []
         for intel, level in wanted:
             if (intel, level) in self.drop:
                 continue
-            kind = PROMPTS.intelligences[intel]["blocks"][0]
-            block = {"kind": kind, "heading": "", "text": "", "items": []}
-            if kind in ("paragraph", "mnemonic", "analogy"):
-                block["text"] = text
-            elif kind == "diagram":
-                block["text"] = 'flowchart TD\n  A["Light"] --> B["Glucose"]'
-            elif kind == "table":
-                block["items"] = ["Term | Meaning", f"{intel} | {text[:40]}"]
-            else:
-                block["items"] = [text]
+            kinds = PROMPTS.intelligences[intel]["blocks"][: 1 if self.thin else 3]
             formats.append(
                 {
                     "intelligence": intel,
                     "level": level,
                     "title": f"{intel} {level}",
-                    "blocks": [block],
+                    "blocks": [block(kind) for kind in kinds],
                     "source_chunks": chunks[:1],
                 }
             )
@@ -404,3 +523,8 @@ class FakeLLM:
 @pytest.fixture
 def fake_llm() -> FakeLLM:
     return FakeLLM()
+
+
+@pytest.fixture(scope="session")
+def scan_pdf() -> Callable[..., bytes]:
+    return make_scan

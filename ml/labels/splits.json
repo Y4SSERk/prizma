@@ -1,0 +1,19 @@
+{
+ "cdc-epidemiology": "train",
+ "faa-risk-management": "train",
+ "fed-monetary-policy": "train",
+ "mit-algorithms-lec1": "train",
+ "mit-microeconomics-lec1": "train",
+ "mit-philosophy-handout1": "test",
+ "mit-probability-1a": "train",
+ "mit-western-philosophy-ses1": "train",
+ "nasa-earth-system": "train",
+ "nasa-photosynthesis": "train",
+ "nasa-spheres-of-earth": "train",
+ "nasa-water-cycle": "test",
+ "nist-ai-genai": "train",
+ "nist-ai-rmf": "val",
+ "nist-incident-handling": "train",
+ "nist-risk-assessment": "val",
+ "usda-dietary-guidelines": "test"
+}

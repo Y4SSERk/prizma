@@ -1,0 +1,33 @@
+# The app in Kubernetes. Terraform (infra/terraform) creates the namespace and the secrets first.
+#   kubectl apply -k infra/k8s/base    # real LLM
+#   kubectl apply -k infra/k8s/ci      # mock LLM: CI and the demo without quota
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: prizma
+resources:
+  - postgres.yaml
+  - core.yaml
+  - content.yaml
+  - inference.yaml
+  - caddy.yaml
+  - network.yaml
+configMapGenerator:
+  - name: common
+    literals:
+      - ENV=dev
+      - LOG_LEVEL=INFO
+      - JWT_ISSUER=prizma-core
+      - JWT_AUDIENCE=prizma
+      - JWKS_URL=http://core:8000/.well-known/jwks.json
+      - CORE_URL=http://core:8000
+      - CONTENT_URL=http://content:8000
+      - INFERENCE_URL=http://inference:8000
+      - PUBLIC_URL=https://localhost:9443
+      - REFRESH_COOKIE_PATH=/api/core/auth
+  - name: llm
+    literals:
+      - LLM_PRIMARY_URL=https://api.groq.com/openai/v1
+      - LLM_PRIMARY_MODEL=openai/gpt-oss-120b
+      - LLM_SECONDARY_MODEL=openai/gpt-oss-20b
+      - LLM_REASONING_EFFORT=low
+      - LLM_FALLBACK_URL=

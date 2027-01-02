@@ -14,7 +14,7 @@ from langgraph.graph import END, START, StateGraph
 
 from content_service.cache import Cache, CachedResponse, sha256_hex
 from content_service.pipeline.analysis import Candidate, extract_candidates
-from content_service.pipeline.chunking import ChunkData, build_chunks, to_blocks
+from content_service.pipeline.chunking import ChunkData, lesson_chunks, to_blocks
 from content_service.pipeline.llm import LLMClient, LLMUnavailable
 from content_service.pipeline.pdf import Page, extract_pages
 from content_service.pipeline.refine import (
@@ -59,7 +59,7 @@ async def parse(state: PipelineState) -> PipelineState:
 
 async def chunk(state: PipelineState) -> PipelineState:
     start = time.perf_counter()
-    chunks = await asyncio.to_thread(lambda: build_chunks(to_blocks(state["pages"])))
+    chunks = await asyncio.to_thread(lambda: lesson_chunks(to_blocks(state["pages"])))
     return {"chunks": chunks, "timings": _timed(state, "chunk", start)}
 
 
@@ -80,9 +80,10 @@ def make_refine(llm: LLMClient | None, cache: Cache | None = None):
             def parse(raw: object) -> list[FinalConcept]:
                 return validate_refinement(LLMConcepts.model_validate(raw), cands)
 
-            # Hosted models: names, grounded definitions and prerequisites.
-            # Local fallback (slow): ids and prerequisites only, ~10x less output;
-            # names and definitions then come from the document's own sentences.
+            # Hosted models: names, grounded definitions and prerequisites. If that fails (an answer
+            # cut off, for instance), ids and prerequisites only, ~10x less output: names and
+            # definitions then come from the document's own sentences. The local model is last,
+            # because it needs minutes even for the short version.
             attempts = [
                 (
                     {"primary", "secondary"},
@@ -90,6 +91,13 @@ def make_refine(llm: LLMClient | None, cache: Cache | None = None):
                     "course_concepts",
                     RESPONSE_SCHEMA,
                     4096,
+                ),
+                (
+                    {"primary", "secondary"},
+                    system_prompt(MAX_CONCEPTS_COMPACT, compact=True),
+                    "course_concepts_compact",
+                    COMPACT_SCHEMA,
+                    1536,
                 ),
                 (
                     {"fallback"},

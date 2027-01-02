@@ -6,12 +6,25 @@ from hashlib import sha256
 from pathlib import PurePath
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, Request, UploadFile, status
+from fastapi import (
+    APIRouter,
+    Depends,
+    File,
+    Form,
+    HTTPException,
+    Query,
+    Request,
+    Response,
+    UploadFile,
+    status,
+)
 from sqlalchemy import func, select
 
 from content_service import jobqueue
+from content_service.access import CallerDep, OwnedCourse, ReadableCourse
 from content_service.config import ContentSettings
 from content_service.db import SessionDep
+from content_service.erase import erase_courses
 from content_service.models import (
     Chunk,
     Concept,
@@ -29,7 +42,7 @@ from content_service.pipeline.routing import (
 )
 from content_service.processing import JOB_KIND
 from content_service.schemas import ChunkOut, ConceptOut, CourseCreated, CourseDetail, CourseOut
-from prizma_common.auth import CurrentPrincipal, Principal, require_role
+from prizma_common.auth import Principal, require_role
 
 router = APIRouter(prefix="/courses", tags=["courses"])
 
@@ -45,17 +58,9 @@ def get_settings_dep(request: Request) -> ContentSettings:
 SettingsDep = Annotated[ContentSettings, Depends(get_settings_dep)]
 
 
-async def owned_course(course_id: uuid.UUID, principal: Principal, session) -> Course:
-    """Ownership check (BOLA): another user's course is reported as missing, not forbidden."""
-    course = await session.get(Course, course_id)
-    if course is None or str(course.owner_id) != principal.sub:
-        raise HTTPException(status.HTTP_404_NOT_FOUND, "Course not found")
-    return course
-
-
-def _parse_scores(raw: str | None) -> list[float]:
+def _parse_scores(raw: str | None) -> list[float] | None:
     if raw is None or not raw.strip():
-        return list(DEFAULT_PROFILE)
+        return None
     try:
         value = json.loads(raw)
         if not isinstance(value, list):
@@ -80,12 +85,21 @@ async def _read_capped(upload: UploadFile, limit: int) -> bytes:
 @router.post("", status_code=status.HTTP_202_ACCEPTED, response_model=CourseCreated)
 async def upload_course(
     principal: Uploader,
+    caller: CallerDep,
     session: SessionDep,
     settings: SettingsDep,
     file: Annotated[UploadFile, File(description="Course PDF, at most 20 MB / 80 pages")],
     title: Annotated[str | None, Form(max_length=200)] = None,
-    mi_scores: Annotated[str | None, Form(description="JSON array of 9 scores in [0, 1]")] = None,
+    mi_scores: Annotated[
+        str | None,
+        Form(description="JSON array of 9 scores in [0, 1]; default: your MI test, or the class's"),
+    ] = None,
+    class_id: Annotated[
+        uuid.UUID | None, Form(description="Share the lesson with this class (its teacher only)")
+    ] = None,
 ) -> CourseCreated:
+    if class_id is not None and await caller.class_role(class_id) != "teacher":
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Class not found")
     since = datetime.now(UTC) - timedelta(days=1)
     recent = await session.scalar(
         select(func.count())
@@ -107,10 +121,13 @@ async def upload_course(
         # The declared MIME type is client-controlled; the magic bytes are what count.
         raise HTTPException(status.HTTP_415_UNSUPPORTED_MEDIA_TYPE, "File is not a PDF")
 
+    if scores is None:
+        scores = validate_profile(await caller.profile(class_id) or DEFAULT_PROFILE)
     filename = PurePath((file.filename or "course.pdf").replace("\\", "/")).name[:255]
     course = Course(
         id=uuid.uuid4(),
         owner_id=uuid.UUID(principal.sub),
+        class_id=class_id,
         title=(title or PurePath(filename).stem or "Untitled course").strip()[:200],
         status=CourseStatus.QUEUED,
         mi_scores=scores,
@@ -138,21 +155,32 @@ async def upload_course(
 
 
 @router.get("", response_model=list[CourseOut])
-async def list_courses(principal: CurrentPrincipal, session: SessionDep) -> list[Course]:
-    rows = await session.scalars(
-        select(Course)
-        .where(Course.owner_id == uuid.UUID(principal.sub))
-        .order_by(Course.created_at.desc())
-        .limit(100)
-    )
-    return list(rows)
+async def list_courses(
+    caller: CallerDep,
+    session: SessionDep,
+    class_id: Annotated[uuid.UUID | None, Query(description="Only this class's lessons")] = None,
+) -> list[Course]:
+    """The caller's own courses, or the lessons shared with one of their classes."""
+    query = select(Course).order_by(Course.created_at.desc()).limit(100)
+    if class_id is None:
+        query = query.where(Course.owner_id == caller.id)
+    elif await caller.class_role(class_id) is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Class not found")
+    else:
+        query = query.where(Course.class_id == class_id)
+    return list(await session.scalars(query))
+
+
+@router.delete("/{course_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def delete_course(course: OwnedCourse, session: SessionDep) -> Response:
+    await erase_courses(session, Course.id == course.id)
+    await session.commit()
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.get("/{course_id}", response_model=CourseDetail)
-async def get_course(
-    course_id: uuid.UUID, principal: CurrentPrincipal, session: SessionDep
-) -> CourseDetail:
-    course = await owned_course(course_id, principal, session)
+async def get_course(course: ReadableCourse, session: SessionDep) -> CourseDetail:
+    course_id = course.id
     chunks = await session.scalar(select(func.count()).where(Chunk.course_id == course_id))
     concepts = await session.scalar(select(func.count()).where(Concept.course_id == course_id))
     return CourseDetail(
@@ -164,10 +192,8 @@ async def get_course(
 
 
 @router.get("/{course_id}/chunks", response_model=list[ChunkOut])
-async def list_chunks(
-    course_id: uuid.UUID, principal: CurrentPrincipal, session: SessionDep
-) -> list[Chunk]:
-    await owned_course(course_id, principal, session)
+async def list_chunks(course: ReadableCourse, session: SessionDep) -> list[Chunk]:
+    course_id = course.id
     rows = await session.scalars(
         select(Chunk).where(Chunk.course_id == course_id).order_by(Chunk.ord)
     )
@@ -175,10 +201,8 @@ async def list_chunks(
 
 
 @router.get("/{course_id}/concepts", response_model=list[ConceptOut])
-async def list_concepts(
-    course_id: uuid.UUID, principal: CurrentPrincipal, session: SessionDep
-) -> list[ConceptOut]:
-    await owned_course(course_id, principal, session)
+async def list_concepts(course: ReadableCourse, session: SessionDep) -> list[ConceptOut]:
+    course_id = course.id
     concepts = list(
         await session.scalars(
             select(Concept)

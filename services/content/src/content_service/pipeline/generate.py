@@ -18,7 +18,7 @@ import operator
 import re
 import time
 from collections.abc import Sequence
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from typing import Annotated, Any, Literal, Protocol, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -26,7 +26,9 @@ from langgraph.types import Send
 from pydantic import BaseModel, ConfigDict, Field
 
 from content_service.cache import Cache, FormatRow, format_key, sha256_hex
-from content_service.pipeline.llm import LLMCall, LLMClient, LLMUnavailable
+from content_service.inference import InferenceUnavailable
+from content_service.pipeline import faithfulness
+from content_service.pipeline.llm import LLMCall, LLMClient, LLMUnavailable, background
 from content_service.pipeline.refine import content_words
 from content_service.pipeline.routing import INTELLIGENCES
 
@@ -45,10 +47,19 @@ BLOCK_KINDS: tuple[str, ...] = (
     "question",
     "analogy",
 )
+# Each section costs one LLM call, whose fixed part is about as long as a short section. Long PDFs
+# get longer sections: about 10 calls whatever the length, to stay near 35K tokens a lesson.
 SECTION_MIN_TOKENS = 250
-SECTION_MAX_TOKENS = 1600
+SECTION_MERGE_LIMIT = 1400
+SECTIONS_PER_LESSON = 10
+SECTION_MAX_TOKENS = 1800
 MAX_TOKENS_PER_FORMAT = 500  # output budget per format; observed ~150-250 + low reasoning
 HOSTED = {"primary", "secondary"}
+# A format under these teaches too little and is written once more, unless the section itself is
+# only a few lines. The prompt asks for 100; a retry costs as much as the first try, so only the
+# clearly empty ones get it.
+THIN_WORDS = 40
+SHORT_SECTION_WORDS = 150
 
 
 # --- prompts -----------------------------------------------------------------------------------
@@ -58,6 +69,7 @@ HOSTED = {"primary", "secondary"}
 class Prompts:
     system: str
     levels: dict[str, str]
+    blocks: dict[str, str]
     intelligences: dict[str, dict[str, Any]]
     version: str
 
@@ -76,7 +88,9 @@ class Prompts:
             for level, example in self.intelligences[name]["examples"].items():
                 sample = {"intelligence": name, "level": level, **example}
                 examples.append(json.dumps(sample, ensure_ascii=False))
-        system = self.system.replace("{levels}", levels)
+        used = {kind for name in intelligences for kind in self.intelligences[name]["blocks"]}
+        kinds = "\n".join(f"- {self.blocks[kind]}" for kind in BLOCK_KINDS if kind in used)
+        system = self.system.replace("{levels}", levels).replace("{kinds}", kinds)
         system = system.replace("{intelligences}", "\n\n".join(parts))
         return system + "\n" + "\n".join(examples)
 
@@ -86,12 +100,13 @@ def load_prompts() -> Prompts:
     system = (root / "system.md").read_text(encoding="utf-8")
     levels_raw = (root / "levels.json").read_text(encoding="utf-8")
     intel_raw = (root / "intelligences.json").read_text(encoding="utf-8")
+    blocks_raw = (root / "blocks.json").read_text(encoding="utf-8")
     intelligences = json.loads(intel_raw)
     if set(intelligences) != set(INTELLIGENCES):
         raise RuntimeError("intelligences.json must configure exactly the 9 intelligences")
     # Any prompt edit changes the version, so stale cached formats are never served.
-    version = sha256_hex(system, levels_raw, intel_raw, str(MAX_TOKENS_PER_FORMAT))[:12]
-    return Prompts(system, json.loads(levels_raw), intelligences, version)
+    version = sha256_hex(system, levels_raw, blocks_raw, intel_raw, str(MAX_TOKENS_PER_FORMAT))[:12]
+    return Prompts(system, json.loads(levels_raw), json.loads(blocks_raw), intelligences, version)
 
 
 PROMPTS = load_prompts()
@@ -154,6 +169,7 @@ class SectionInput:
     page_end: int
     token_estimate: int
     text_hash: str
+    urgent: bool = False  # a learner is waiting for it: never queue behind the others
 
     @property
     def chunk_ords(self) -> list[int]:
@@ -162,7 +178,9 @@ class SectionInput:
 
 def build_sections(chunks: Sequence[ChunkLike]) -> list[SectionInput]:
     """Group consecutive chunks: a new heading starts a section unless the current one is still
-    tiny; a section never grows past SECTION_MAX_TOKENS."""
+    small for this PDF; a section never grows past SECTION_MAX_TOKENS."""
+    share = sum(c.token_estimate for c in chunks) // SECTIONS_PER_LESSON
+    small = min(max(SECTION_MIN_TOKENS, share), SECTION_MERGE_LIMIT)
     groups: list[list[ChunkLike]] = []
     for chunk in sorted(chunks, key=lambda c: c.ord):
         if groups:
@@ -170,7 +188,7 @@ def build_sections(chunks: Sequence[ChunkLike]) -> list[SectionInput]:
             size = sum(c.token_estimate for c in current)
             new_heading = chunk.heading != current[-1].heading
             too_big = size + chunk.token_estimate > SECTION_MAX_TOKENS
-            if not too_big and not (new_heading and size >= SECTION_MIN_TOKENS):
+            if not too_big and not (new_heading and size >= small):
                 current.append(chunk)
                 continue
         groups.append([chunk])
@@ -256,7 +274,13 @@ def clean_format(fmt: _Format, allowed: Sequence[str], chunk_ords: Sequence[int]
         return None
     sources = sorted({c for c in fmt.source_chunks if c in set(chunk_ords)}) or list(chunk_ords)
     title = " ".join(fmt.title.split())[:120] or "Untitled"
-    return {"title": title, "blocks": blocks, "source_chunks": sources}
+    return {
+        "title": title,
+        "blocks": blocks,
+        "source_chunks": sources,
+        # Positions in the section: still right when another course reuses the format.
+        "source_index": [i for i, c in enumerate(chunk_ords) if c in sources],
+    }
 
 
 def format_text(content: dict[str, Any]) -> str:
@@ -269,9 +293,15 @@ def format_text(content: dict[str, Any]) -> str:
     return " ".join(p for p in parts if p)
 
 
+def is_thin(content: dict[str, Any], source: str) -> bool:
+    if len(source.split()) < SHORT_SECTION_WORDS:
+        return False
+    return len(format_text(content).split()) < THIN_WORDS
+
+
 def grounding(content: dict[str, Any], source: str, concepts: Sequence[str]) -> float:
     """Share of the format's content words found in the section or the course concepts.
-    A cheap signal until NLI (week 4); creative formats (dialogue names) score lower."""
+    A cheap signal beside the NLI check; creative formats (dialogue names) score lower."""
     words = content_words(format_text(content))
     if not words:
         return 0.0
@@ -292,6 +322,10 @@ class SectionResult:
     missing: list[Pair] = field(default_factory=list)
     calls: list[dict[str, Any]] = field(default_factory=list)
     grounding: list[float] = field(default_factory=list)
+    checked: int = 0  # formats that went through the faithfulness check
+    regenerated: int = 0
+    thin: int = 0  # of the first drafts
+    flagged: int = 0
     seconds: float = 0.0
     error: str | None = None
     retry_after: float | None = None
@@ -306,12 +340,14 @@ class FormatGenerator:
         prompts: Prompts = PROMPTS,
         concurrency: int = 2,
         max_wait: float = 65.0,
+        nli: faithfulness.Nli | None = None,
     ) -> None:
         self.llm = llm
         self.cache = cache
         self.prompts = prompts
         self.semaphore = asyncio.Semaphore(max(1, concurrency))
         self.max_wait = max_wait
+        self.nli = nli
 
     def key(self, section: SectionInput, pair: Pair) -> str:
         return format_key(section.text_hash, pair[0], pair[1], self.prompts.version)
@@ -333,8 +369,16 @@ class FormatGenerator:
         if todo and self.llm is None:
             result.missing, result.error = todo, "no LLM configured"
         elif todo:
-            async with self.semaphore:
-                await self._generate(section, intelligences, todo, concepts, keys, result)
+            args = (section, intelligences, todo, concepts, keys, result)
+            if section.urgent:
+                await self._generate(*args)
+            else:
+                async with self.semaphore:
+                    token = background.set(True)
+                    try:
+                        await self._generate(*args)
+                    finally:
+                        background.reset(token)
         result.seconds = round(time.perf_counter() - start, 2)
         return result
 
@@ -364,8 +408,9 @@ class FormatGenerator:
                 result.error, result.retry_after = str(exc)[:500], exc.retry_after
                 continue
             result.calls.append(asdict(call))
-            await self.cache.put_formats(rows)
             source = " ".join(text for _, text in section.chunks)
+            rows = await self._verify(section, system, rows, concepts, keys, result, source)
+            await self.cache.put_formats(rows)
             result.grounding += [grounding(r.content, source, concepts) for r in rows]
             result.generated += len(rows)
             done = {(r.intelligence, r.dikw_level) for r in rows}
@@ -377,6 +422,59 @@ class FormatGenerator:
         for batch in batches:
             result.missing += batch
 
+    async def _verify(
+        self,
+        section: SectionInput,
+        system: str,
+        rows: list[FormatRow],
+        concepts: Sequence[str],
+        keys: dict[Pair, str],
+        result: SectionResult,
+        source: str,
+    ) -> list[FormatRow]:
+        """Formats with too many unsupported sentences, or too thin to teach, get one more try.
+        The better version is kept, and flagged if the section still does not support it. When the
+        NLI service is away, only the length is judged."""
+
+        async def score(batch: list[FormatRow]) -> tuple[list[FormatRow], list[str], bool]:
+            if self.nli is None:
+                return batch, [], False
+            try:
+                verdicts = await faithfulness.check(self.nli, [r.content for r in batch], source)
+            except InferenceUnavailable:
+                return batch, [], False
+            pairs = list(zip(batch, verdicts, strict=True))
+            scored = [replace(r, faithfulness=v.score, flagged=not v.ok) for r, v in pairs]
+            return scored, [c for _, v in pairs if not v.ok for c in v.unsupported], True
+
+        def rank(r: FormatRow) -> tuple[bool, bool, float]:
+            # No score: nothing factual is in it, so nothing is unsupported either.
+            score = 1.0 if r.faithfulness is None else r.faithfulness
+            return not r.flagged, not is_thin(r.content, source), score
+
+        scored, avoid, checked = await score(rows)
+        best = {(r.intelligence, r.dikw_level): r for r in scored}
+        result.checked += len(best) if checked else 0
+        thin = [pair for pair, r in best.items() if is_thin(r.content, source)]
+        failed = [pair for pair, r in best.items() if r.flagged or pair in thin]
+        result.thin += len(thin)
+        if failed:
+            # What passed is readable now, not after the second try.
+            await self.cache.put_formats([r for p, r in best.items() if p not in failed])
+            try:
+                again, call = await self._call(
+                    section, system, failed, concepts, keys, avoid, longer=bool(thin)
+                )
+                result.calls.append(asdict(call))
+                result.regenerated += len(again)
+                for r in (await score(again))[0]:
+                    pair = r.intelligence, r.dikw_level
+                    best[pair] = max(best[pair], r, key=rank)
+            except LLMUnavailable as exc:
+                log.warning("no second try for weak formats", extra={"error": str(exc)[:200]})
+        result.flagged += sum(r.flagged for r in best.values())
+        return list(best.values())
+
     async def _call(
         self,
         section: SectionInput,
@@ -384,6 +482,8 @@ class FormatGenerator:
         batch: list[Pair],
         concepts: Sequence[str],
         keys: dict[Pair, str],
+        avoid: Sequence[str] = (),
+        longer: bool = False,
     ) -> tuple[list[FormatRow], LLMCall]:
         if self.llm is None:
             raise LLMUnavailable("no LLM configured")
@@ -395,6 +495,17 @@ class FormatGenerator:
             f'<section_text heading="{heading}">\n{text}\n</section_text>\n\n'
             f"Produce exactly these formats (intelligence, level): {wanted}"
         )
+        if avoid:
+            listed = "\n".join(f"- {c[:200]}" for c in avoid[:12])
+            user += (
+                "\n\nA previous draft stated these things, which the section does not say. Leave "
+                f"them out and state only facts written in the section:\n{listed}"
+            )
+        if longer:
+            user += (
+                "\n\nA previous draft was too short to learn from. Write at least 3 blocks and 100 "
+                "words per format, and cover all the main points of the section."
+            )
         allowed = set(batch)
 
         def parse(raw: Any) -> list[FormatRow]:
@@ -499,5 +610,9 @@ def summarize(results: Sequence[SectionResult]) -> dict[str, Any]:
         "completion_tokens": sum(c["completion_tokens"] for c in calls),
         "models": sorted({c["model"] for c in calls}),
         "grounding_mean": round(sum(scores) / len(scores), 3) if scores else None,
+        "checked": sum(r.checked for r in results),
+        "regenerated": sum(r.regenerated for r in results),
+        "thin": sum(r.thin for r in results),
+        "flagged": sum(r.flagged for r in results),
         "first_section_seconds": first.seconds if first else None,
     }

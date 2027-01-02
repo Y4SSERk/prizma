@@ -239,3 +239,14 @@ models/
 *.db
 mlruns/
 mlartifacts/
+
+# Frontend
+node_modules/
+frontend/dist/
+
+# Terraform: the state holds the generated secrets
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+infra/terraform/*-config

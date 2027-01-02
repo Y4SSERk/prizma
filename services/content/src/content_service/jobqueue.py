@@ -6,6 +6,7 @@ put back in the queue by ``requeue_stale``.
 """
 
 import uuid
+from collections.abc import Collection
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -63,6 +64,16 @@ async def claim(session: AsyncSession, worker_id: str) -> Job | None:
     )
     await session.commit()
     return job
+
+
+async def renew(session: AsyncSession, job_ids: Collection[uuid.UUID]) -> None:
+    """Extend the lease of running jobs: waiting for an LLM rate window can take minutes."""
+    await session.execute(
+        update(Job)
+        .where(Job.id.in_(job_ids), Job.status == JobStatus.RUNNING)
+        .values(locked_at=_now())
+    )
+    await session.commit()
 
 
 async def complete(session: AsyncSession, job_id: uuid.UUID, result: dict[str, Any]) -> None:

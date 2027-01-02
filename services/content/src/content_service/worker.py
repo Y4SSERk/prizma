@@ -1,7 +1,8 @@
 """content-worker: same image as content-service, started with ``python -m content_service.worker``.
 
-Polls the Postgres ``jobs`` table (SKIP LOCKED), runs one job at a time, touches a heartbeat
-file the container health check reads, and puts back jobs whose worker died.
+Polls the Postgres ``jobs`` table (SKIP LOCKED) from a few loops, so a quiz never waits behind a
+long lesson. A separate task touches the heartbeat file the container health check reads, extends
+the lease of running jobs and puts back jobs whose worker died.
 """
 
 import asyncio
@@ -15,12 +16,16 @@ import uuid
 from pathlib import Path
 
 import httpx
+from prometheus_client import start_http_server
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from content_service import jobqueue
-from content_service.cache import DbCache
+from content_service import jobqueue, metrics
+from content_service.cache import Cache, DbCache, cache_owner
 from content_service.config import ContentSettings, get_settings
 from content_service.db import make_engine, make_sessionmaker
+from content_service.erase import erase_leftovers
+from content_service.inference import InferenceClient
 from content_service.models import CourseStatus, Job
 from content_service.pipeline.generate import LEVELS, FormatGenerator
 from content_service.pipeline.graph import build_graph
@@ -29,9 +34,11 @@ from content_service.pipeline.pdf import PdfRejected
 from content_service.processing import (
     GENERATE_KIND,
     JOB_KIND,
+    QUIZ_KIND,
     RetryLater,
     generate_formats,
     process_course,
+    process_quiz,
     set_course_status,
 )
 from prizma_common.logging import configure_logging
@@ -39,6 +46,7 @@ from prizma_common.logging import configure_logging
 log = logging.getLogger("content.worker")
 
 STALE_CHECK_SECONDS = 30
+BEAT_SECONDS = 10
 
 
 def build_llm(settings: ContentSettings, client: httpx.AsyncClient) -> LLMClient:
@@ -71,6 +79,14 @@ def build_llm(settings: ContentSettings, client: httpx.AsyncClient) -> LLMClient
     return LLMClient([*hosted, local], client)
 
 
+def build_inference(settings: ContentSettings, client: httpx.AsyncClient) -> InferenceClient | None:
+    key = settings.content_inference_api_key.get_secret_value()
+    if not settings.inference_url or not key:
+        log.warning("inference-service not configured: no DIKW tags or faithfulness check")
+        return None
+    return InferenceClient(client, settings.inference_url, key, settings.inference_timeout_seconds)
+
+
 MAX_DEFERRALS = 48  # a generate job waiting on the LLM quota gives up after this many waits
 
 
@@ -82,11 +98,18 @@ class Worker:
         graph,
         generator: FormatGenerator | None = None,
         worker_id: str | None = None,
+        inference: InferenceClient | None = None,
+        llm: LLMClient | None = None,
+        cache: Cache | None = None,
     ) -> None:
+        self.llm = llm
+        self.cache = cache or DbCache(sessionmaker)
+        self.running: set[uuid.UUID] = set()
         self.settings = settings
         self.sessionmaker = sessionmaker
         self.graph = graph
         self.generator = generator
+        self.inference = inference
         self.worker_id = worker_id or f"{socket.gethostname()}-{os.getpid()}"
         self.stop = asyncio.Event()
         self.heartbeat = Path(settings.worker_heartbeat_path)
@@ -101,7 +124,15 @@ class Worker:
             job = await jobqueue.claim(session, self.worker_id)
         if job is None:
             return False
-        await self.handle(job)
+        self.running.add(job.id)
+        owner = cache_owner.set(job.owner_id)
+        start = time.perf_counter()
+        try:
+            await self.handle(job)
+        finally:
+            metrics.JOB_SECONDS.labels(job.kind).observe(time.perf_counter() - start)
+            cache_owner.reset(owner)
+            self.running.discard(job.id)
         return True
 
     async def _execute(self, job: Job, course_id: uuid.UUID) -> dict:
@@ -113,7 +144,22 @@ class Worker:
             levels = [lv for lv in job.payload.get("levels", []) if lv in LEVELS]
             if not levels:
                 raise PdfRejected("generate job without valid levels")
-            return await generate_formats(self.sessionmaker, self.generator, course_id, levels)
+            return await generate_formats(
+                self.sessionmaker,
+                self.generator,
+                course_id,
+                levels,
+                self.inference,
+                job.payload.get("sections"),
+                job.payload.get("reading"),
+            )
+        if job.kind == QUIZ_KIND:
+            level = job.payload.get("level")
+            if level not in LEVELS:
+                raise PdfRejected("quiz job without a valid level")
+            return await process_quiz(
+                self.sessionmaker, self.llm, self.cache, course_id, level, self.inference
+            )
         raise PdfRejected(f"unknown job kind {job.kind!r}")
 
     async def handle(self, job: Job) -> None:
@@ -129,6 +175,8 @@ class Worker:
                 raise PdfRejected("job payload has no valid course_id")
             result = await self._execute(job, course_id)
         except RetryLater as later:
+            if await self._erased(job):
+                return
             deferrals = int((job.result or {}).get("deferrals", 0)) + 1
             if deferrals <= MAX_DEFERRALS:
                 async with self.sessionmaker() as session:
@@ -139,6 +187,7 @@ class Worker:
                         str(later),
                         result={**later.result, "deferrals": deferrals},
                     )
+                metrics.JOBS.labels(job.kind, "deferred").inc()
                 log.warning(
                     "job deferred",
                     extra={
@@ -151,13 +200,29 @@ class Worker:
             await self._fail(job, course_id, f"gave up after {MAX_DEFERRALS} waits: {later}", False)
             return
         except Exception as exc:
+            if await self._erased(job):
+                return
             retryable = not isinstance(exc, PdfRejected | LookupError)
             message = str(exc) if isinstance(exc, PdfRejected) else f"{type(exc).__name__}: {exc}"
             await self._fail(job, course_id, message, retryable)
             return
+        if await self._erased(job):
+            return
         async with self.sessionmaker() as session:
             await jobqueue.complete(session, job.id, result)
+        metrics.JOBS.labels(job.kind, "succeeded").inc()
         log.info("job succeeded", extra={"job_id": str(job.id), "kind": job.kind})
+
+    async def _erased(self, job: Job) -> bool:
+        """The course was deleted while its job ran: end quietly and drop what the job wrote."""
+        async with self.sessionmaker() as session:
+            if await session.scalar(select(Job.id).where(Job.id == job.id)) is not None:
+                return False
+            await erase_leftovers(session, job.owner_id)
+            await session.commit()
+        metrics.JOBS.labels(job.kind, "erased").inc()
+        log.info("job dropped, its course was erased", extra={"job_id": str(job.id)})
+        return True
 
     async def _fail(
         self, job: Job, course_id: uuid.UUID | None, message: str, retryable: bool
@@ -169,6 +234,7 @@ class Worker:
             if course_id is not None and job.kind == JOB_KIND:
                 status = CourseStatus.QUEUED if retry else CourseStatus.FAILED
                 await set_course_status(session, course_id, status, None if retry else message)
+        metrics.JOBS.labels(job.kind, "retried" if retry else "failed").inc()
         log.log(
             logging.WARNING if retry else logging.ERROR,
             "job failed",
@@ -176,46 +242,74 @@ class Worker:
             exc_info=retryable,
         )
 
-    async def run(self) -> None:
-        log.info("worker started", extra={"worker_id": self.worker_id})
+    async def _sleep(self, seconds: float) -> None:
+        with contextlib.suppress(TimeoutError):
+            await asyncio.wait_for(self.stop.wait(), seconds)
+
+    async def keep_alive(self) -> None:
+        """Heartbeat, job leases and stale jobs, independent of how long a job runs."""
         last_stale_check = 0.0
         while not self.stop.is_set():
             self.beat()
-            if time.monotonic() - last_stale_check > STALE_CHECK_SECONDS:
-                last_stale_check = time.monotonic()
+            try:
                 async with self.sessionmaker() as session:
-                    requeued = await jobqueue.requeue_stale(
-                        session, self.settings.job_lease_seconds
-                    )
-                if requeued:
-                    log.warning("requeued stale jobs", extra={"count": requeued})
+                    if self.running:
+                        await jobqueue.renew(session, list(self.running))
+                    if time.monotonic() - last_stale_check > STALE_CHECK_SECONDS:
+                        last_stale_check = time.monotonic()
+                        lease = self.settings.job_lease_seconds
+                        if requeued := await jobqueue.requeue_stale(session, lease):
+                            log.warning("requeued stale jobs", extra={"count": requeued})
+            except Exception:
+                log.exception("keep-alive error")
+            await self._sleep(BEAT_SECONDS)
+
+    async def _loop(self) -> None:
+        while not self.stop.is_set():
             try:
                 busy = await self.run_once()
             except Exception:
                 log.exception("worker loop error")
                 busy = False
             if not busy:
-                with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(self.stop.wait(), self.settings.worker_poll_seconds)
+                await self._sleep(self.settings.worker_poll_seconds)
+
+    async def run(self) -> None:
+        log.info("worker started", extra={"worker_id": self.worker_id})
+        loops = [self._loop() for _ in range(max(1, self.settings.worker_concurrency))]
+        await asyncio.gather(self.keep_alive(), *loops)
         log.info("worker stopped")
 
 
 async def main() -> None:
     settings = get_settings()
     configure_logging("content-worker", settings.log_level)
-    # Pool: the job loop + one cache session per concurrent section.
-    engine = make_engine(settings.database_url, pool_size=settings.generation_concurrency + 2)
+    if settings.worker_metrics_port:
+        start_http_server(settings.worker_metrics_port)
+    # Pool: each job loop, the keep-alive task, one cache session per concurrent section.
+    pool = settings.generation_concurrency + settings.worker_concurrency + 2
+    engine = make_engine(settings.database_url, pool_size=pool)
     async with httpx.AsyncClient(transport=httpx.AsyncHTTPTransport(retries=1)) as client:
         sessionmaker = make_sessionmaker(engine)
         llm = build_llm(settings, client)
         cache = DbCache(sessionmaker)
+        inference = build_inference(settings, client)
         generator = FormatGenerator(
             llm,
             cache,
             concurrency=settings.generation_concurrency,
             max_wait=settings.generation_max_wait_seconds,
+            nli=inference,
         )
-        worker = Worker(settings, sessionmaker, build_graph(llm, cache), generator)
+        worker = Worker(
+            settings,
+            sessionmaker,
+            build_graph(llm, cache),
+            generator,
+            inference=inference,
+            llm=llm,
+            cache=cache,
+        )
         loop = asyncio.get_running_loop()
         for sig in (signal.SIGTERM, signal.SIGINT):
             with contextlib.suppress(NotImplementedError):  # not available on Windows
